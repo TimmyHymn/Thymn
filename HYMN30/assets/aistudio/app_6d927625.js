@@ -26,19 +26,116 @@
 
   var BOOK_NAMES = { 1: '詩歌', 2: '補充', 3: '新頌', 4: '紅本', 5: '兒童', 6: '藍本' };
 
-  /* iOS / iframe unlock: the audio context may only start inside a user gesture,
-     and it drops to "interrupted" whenever the phone locks or Siri cuts in. */
+  /* iOS / iframe unlock:
+     1) Force Web Audio onto 'playback' session (ignores iPhone hardware Silent/Mute switch).
+     2) Play a zero-amplitude 16-bit PCM <audio loop> while playing so older iOS Safari/WKWebView
+        also switches AVAudioSession from Ambient (muted on speaker) to Playback (speaker audible).
+     3) Resume AudioContext + play a 1-sample silent buffer inside user gestures. */
+  function setPlaybackAudioSession() {
+    try {
+      if (navigator.audioSession && navigator.audioSession.type !== 'playback') {
+        navigator.audioSession.type = 'playback';
+      }
+    } catch (e) {}
+    try {
+      if (window.parent && window.parent !== window && window.parent.navigator && window.parent.navigator.audioSession) {
+        if (window.parent.navigator.audioSession.type !== 'playback') {
+          window.parent.navigator.audioSession.type = 'playback';
+        }
+      }
+    } catch (e) {}
+  }
+  setPlaybackAudioSession();
+
+  var keepAliveAudio = null;
+  var keepAliveUrl = null;
+  var webAudioWarmed = false;
+
+  function buildSilentWavUrl() {
+    var sr = 8000, n = 4000;
+    var dataLen = n * 2;
+    var buf = new ArrayBuffer(44 + dataLen);
+    var v = new DataView(buf);
+    function wStr(off, s) { for (var i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); }
+    wStr(0, 'RIFF');
+    v.setUint32(4, 36 + dataLen, true);
+    wStr(8, 'WAVE');
+    wStr(12, 'fmt ');
+    v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true);
+    v.setUint16(22, 1, true);
+    v.setUint32(24, sr, true);
+    v.setUint32(28, sr * 2, true);
+    v.setUint16(32, 2, true);
+    v.setUint16(34, 16, true);
+    wStr(36, 'data');
+    v.setUint32(40, dataLen, true);
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  }
+
+  function ensureKeepAliveAudio() {
+    if (keepAliveAudio) return keepAliveAudio;
+    try {
+      if (!keepAliveUrl) keepAliveUrl = buildSilentWavUrl();
+      var a = document.createElement('audio');
+      a.src = keepAliveUrl;
+      a.loop = true;
+      a.preload = 'auto';
+      a.muted = false;
+      a.volume = 1;
+      a.setAttribute('playsinline', '');
+      a.setAttribute('webkit-playsinline', '');
+      keepAliveAudio = a;
+    } catch (e) {}
+    return keepAliveAudio;
+  }
+
+  function startKeepAliveAudio() {
+    setPlaybackAudioSession();
+    var a = ensureKeepAliveAudio();
+    if (!a) return;
+    try {
+      if (a.paused) {
+        var p = a.play();
+        if (p && p.catch) p.catch(function () {});
+      }
+    } catch (e) {}
+  }
+
+  function stopKeepAliveAudio() {
+    if (!keepAliveAudio) return;
+    try {
+      if (!keepAliveAudio.paused) keepAliveAudio.pause();
+    } catch (e) {}
+  }
+
+  function warmWebAudio() {
+    if (webAudioWarmed) return;
+    try {
+      var b = ctx.createBuffer(1, 1, 22050);
+      var s = ctx.createBufferSource();
+      s.buffer = b;
+      s.connect(ctx.destination);
+      s.start(0);
+      webAudioWarmed = true;
+    } catch (e) {}
+  }
+
   function unlock() {
+    setPlaybackAudioSession();
     if (ctx.state !== 'running' && ctx.resume) {
       try {
         var p = ctx.resume();
         if (p && p.catch) p.catch(function () {});
+        warmWebAudio();
         return p;
       } catch (e) {}
     }
+    warmWebAudio();
     return Promise.resolve();
   }
   function ensureAudioRunning() {
+    setPlaybackAudioSession();
     if (ctx.state === 'running') return Promise.resolve(true);
     var p = unlock();
     return Promise.race([
@@ -54,6 +151,7 @@
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) {
       if (transport && transport.playing && player) player.pause();
+      stopKeepAliveAudio();
     } else {
       unlock();
     }
@@ -87,22 +185,32 @@
     if (saved >= 0 && saved < SIZES.length) sizeIndex = saved;
   } catch (e) { /* storage may be unavailable */ }
 
-  var lyricScaleCustom = null;
+  var lyricFontPxCustom = null;
   function applySize() {
-    var sc = lyricScaleCustom != null ? lyricScaleCustom : SIZES[sizeIndex];
-    document.documentElement.style.setProperty('--lyric-scale', String(sc));
-    if (view) { view.key = null; render(lastRenderT); }
+    var basePx = lyricFontPxCustom != null ? lyricFontPxCustom : Math.round(24 * SIZES[sizeIndex]);
+    var sc = basePx / 24;
+    var curPx = Math.max(14, Math.round(basePx));
+    var nextPx = Math.max(12, Math.round(basePx * 0.78));
+    var rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--lyric-scale', String(sc));
+    rootStyle.setProperty('--sub-cur-size', curPx + 'px');
+    rootStyle.setProperty('--sub-next-size', nextPx + 'px');
+    var curEl = $('.sub-cur');
+    var nextEl = $('.sub-next');
+    if (curEl) curEl.style.fontSize = curPx + 'px';
+    if (nextEl) nextEl.style.fontSize = nextPx + 'px';
+    if (view) { view._fitCacheKey = null; view.key = null; render(lastRenderT); }
     var btn = $('#sizeBtn');
     if (btn) {
-      btn.textContent = lyricScaleCustom != null ? 'A' : SIZE_LABELS[sizeIndex];
+      btn.textContent = lyricFontPxCustom != null ? (curPx + 'px') : SIZE_LABELS[sizeIndex];
       btn.setAttribute('aria-label', '歌詞大小：' +
-        (lyricScaleCustom != null ? Math.round(sc * 24) + 'px' : SIZE_NAMES[sizeIndex]));
+        (lyricFontPxCustom != null ? (curPx + 'px') : SIZE_NAMES[sizeIndex]));
     }
     try { localStorage.setItem('hymn7.lyricSize', String(sizeIndex)); } catch (e) {}
   }
 
   function cycleSize() {
-    lyricScaleCustom = null;
+    lyricFontPxCustom = null;
     sizeIndex = (sizeIndex + 1) % SIZES.length;
     applySize();
   }
@@ -110,19 +218,19 @@
   /* Follow main app settings (fontSize & useBpmFont) directly */
   var jpShow = true;
   var bpmOn = false;
-  function syncFromAppSettings() {
+  function syncFromAppSettings(preferStorage) {
     var urlParams = new URLSearchParams(location.search);
     var urlFontSize = parseFloat(urlParams.get('fontSize') || '');
     var urlBpm = urlParams.get('bpm');
-    var hasUrlFont = !isNaN(urlFontSize) && urlFontSize > 0;
-    var hasUrlBpm = urlBpm === '1' || urlBpm === '0';
+    var hasUrlFont = !preferStorage && !isNaN(urlFontSize) && urlFontSize > 0;
+    var hasUrlBpm = !preferStorage && (urlBpm === '1' || urlBpm === '0');
 
     try {
       var raw = localStorage.getItem('app_settings');
       if (raw) {
         var parsed = JSON.parse(raw);
         if (!hasUrlFont && typeof parsed.fontSize === 'number' && parsed.fontSize > 0) {
-          lyricScaleCustom = parsed.fontSize / 24;
+          lyricFontPxCustom = parsed.fontSize;
         }
         if (!hasUrlBpm && typeof parsed.useBpmFont === 'boolean') {
           bpmOn = parsed.useBpmFont;
@@ -131,7 +239,7 @@
     } catch (e) {}
 
     if (hasUrlFont) {
-      lyricScaleCustom = urlFontSize / 24;
+      lyricFontPxCustom = urlFontSize;
     }
     if (hasUrlBpm) {
       bpmOn = urlBpm === '1';
@@ -142,10 +250,10 @@
     if (typeof jpState !== 'undefined' && jpState) jpState.trackKey = '';
   }
 
-  syncFromAppSettings();
+  syncFromAppSettings(false);
   window.addEventListener('storage', function (e) {
     if (e.key === 'app_settings') {
-      syncFromAppSettings();
+      syncFromAppSettings(true);
     }
   });
 
@@ -206,16 +314,20 @@
     $('#playIcon').textContent = on ? '\u275a\u275a' : '\u25b6';
     $('#play').setAttribute('aria-label', on ? '\u66ab\u505c' : '\u64ad\u653e');
     if (on) {
+      startKeepAliveAudio();
       $('#statusText').textContent = '\u92fc\u7434\u5373\u6642\u6f14\u594f\u4e2d\u30fb' + audioStateText();
-    } else if (player && player.ended) {
-      $('#statusText').textContent = '\u6f14\u594f\u7d50\u675f';
     } else {
-      $('#statusText').textContent = '\u7531\u6b4c\u8b5c\u5373\u6642\u6f14\u594f\u30fb\u6c92\u6709\u9810\u9304\u97f3\u6a94';
+      stopKeepAliveAudio();
+      if (player && player.ended) {
+        $('#statusText').textContent = '\u6f14\u594f\u7d50\u675f';
+      } else {
+        $('#statusText').textContent = '\u7531\u6b4c\u8b5c\u5373\u6642\u6f14\u594f\u30fb\u6c92\u6709\u9810\u9304\u97f3\u6a94';
+      }
     }
   }
 
   /* ---- jianpu strip above the roll: fullwidth digits scroll left with the music ---- */
-  var jpState = { song: null, trackKey: '', cumPx: null, pxPerBeat: 44, cur: -2, dashes: [], dashPx: 40, dashCur: -2 };
+  var jpState = { song: null, trackKey: '', notesMeta: [], dns: null, pxPerBeat: 44, cur: -2, dashes: [], dashCur: -2 };
   function jpDegOf(n, sc) {
     if (n.deg != null) {
       var sh = n.sharp ? 1 : (n.acc === '#' ? 1 : (n.acc === 'b' || n.acc === '\u266d' ? -1 : 0));
@@ -240,26 +352,25 @@
     }
     return { deg: 1, oct: 0, sharp: 0 };
   }
-  function jpBuildTrack(notes, u, sc) {
-    var strip = document.getElementById('jianpuStrip');
-    var W = strip ? strip.clientWidth : 700;
-    var spb = (song && song.spb) || 0.75;
-    var bpb = (song && song.bpb) || (parseInt(String(sc.time || '4/4').split('/')[0], 10) || 4);
-    var pxPerBeat = spb * W / 7.5;
-    /* timeline positions per note: bar cumulative beats + within-bar beat offset */
-    var barDur = {}, minBar = null, maxBar = null;
-    notes.forEach(function (n) {
-      var b = (n.bar == null ? 1 : n.bar);
-      var end = ((n.beat || 1) - 1) + (n.beats || u);
-      if (barDur[b] == null || end > barDur[b]) barDur[b] = end;
-      if (minBar == null || b < minBar) minBar = b;
-      if (maxBar == null || b > maxBar) maxBar = b;
+  function jpBuildSegment(notes, chords, u, sc, baseBeat, secEndBeat, isLastVocal, pxPerBeat, noteOffset) {
+    var rawNotes = (H && H.normalizeNotes) ? H.normalizeNotes(notes, chords, sc.time) : (notes || []);
+    var sorted = rawNotes.slice().sort(function (a, b) {
+      var ab = a.bar == null ? 1 : a.bar, bb = b.bar == null ? 1 : b.bar;
+      return (ab - bb) || ((a.beat || 1) - (b.beat || 1));
     });
+    if (!sorted.length) return { html: '', notesMeta: [], nextOffset: noteOffset };
+    /* match karaoke_2e2dcc4e.js buildBarMap: actual summed beats per bar */
+    var barDur = {};
+    sorted.forEach(function (n) {
+      var b = (n.bar == null ? 1 : n.bar);
+      barDur[b] = (barDur[b] || 0) + (n.beats || u);
+    });
+    var sortedBars = Object.keys(barDur).map(Number).sort(function (a, b) { return a - b; });
     var barCum = {}, runB = 0;
-    for (var bb = minBar; bb <= maxBar; bb++) {
+    sortedBars.forEach(function (bb) {
       barCum[bb] = runB;
-      runB += (barDur[bb] != null ? barDur[bb] : bpb);
-    }
+      runB += barDur[bb];
+    });
     function noteStartBeats(n) {
       var b = (n.bar == null ? 1 : n.bar);
       return (barCum[b] || 0) + ((n.beat || 1) - 1);
@@ -271,7 +382,7 @@
       if (runLen >= 3) tripMid[runStart + Math.floor(runLen / 2)] = true;
       runStart = -1; runLen = 0;
     }
-    notes.forEach(function (n, i) {
+    sorted.forEach(function (n, i) {
       var r = (n.beats || u) / u;
       var trip = Math.abs(r - 2 / 3) < 0.03 || Math.abs(r - 1 / 3) < 0.03;
       if (trip) { if (runStart < 0) runStart = i; runLen++; } else flushRun();
@@ -296,45 +407,72 @@
       }
       return { ul: ul, aug: aug, dashes: dashes, halfDash: halfDash };
     }
-    /* cells per note (digit cell + dash cells); syllable runs split per bar
-       get printed-style slur arcs: first cell 't', middle 'y', last 'u' */
-    var hasSlurField = notes.some(function (n) { return !n.rest && ('slur' in n); });
+    var hasSlurField = sorted.some(function (n) { return !n.rest && ('slur' in n); });
     function isCont(n, prev) {
       if (n.rest) return false;
       if (hasSlurField) return n.slur === 1;
       return !!(prev && !prev.rest && n.syllable == null && n.lyric != null && n.lyric === prev.lyric);
     }
-    var noteCells = notes.map(function (n) {
+    var noteCells = sorted.map(function (n) {
+      var nb = (n.bar == null ? 1 : n.bar);
+      if (n.rest) {
+        var r = (n.beats || u) / u;
+        var cells = [{ kind: 'dig', bar: nb }];
+        if (r >= 1.35) {
+          var whole = Math.max(1, Math.floor(r + 1e-4)), frac = r - whole;
+          for (var wc = 1; wc < whole; wc++) {
+            cells.push({ kind: 'restCell', bar: nb, offsetBeat: wc * u, durBeat: u, txt: 'k' });
+          }
+          if (frac >= 0.15) {
+            var tailTxt = 'xk';
+            if (Math.abs(frac - 0.25) < 0.08) tailTxt = 'bk';
+            else if (Math.abs(frac - 0.75) < 0.08) tailTxt = 'xkL';
+            cells.push({ kind: 'restCell', bar: nb, offsetBeat: whole * u, durBeat: frac * u, txt: tailTxt });
+          }
+          return { dm: { ul: '', aug: false, dashes: 0, halfDash: false }, cells: cells };
+        }
+        return { dm: decomp(n), cells: cells };
+      }
       var dm = decomp(n);
-      var cells = [{ kind: 'dig', bar: (n.bar == null ? 1 : n.bar) }];
-      for (var dc = 0; dc < dm.dashes; dc++) cells.push({ kind: 'dash', bar: (n.bar == null ? 1 : n.bar), txt: ';' });
-      if (dm.halfDash) cells.push({ kind: 'dash', bar: (n.bar == null ? 1 : n.bar), txt: ':' });
+      var cells = [{ kind: 'dig', bar: nb }];
+      for (var dc = 0; dc < dm.dashes; dc++) {
+        cells.push({ kind: 'dash', bar: nb, offsetBeat: (dc + 1) * u, durBeat: u, txt: ';' });
+      }
+      if (dm.halfDash) {
+        cells.push({ kind: 'dash', bar: nb, offsetBeat: (dm.dashes + 1) * u, durBeat: u, txt: ':' });
+      }
       return { dm: dm, cells: cells };
     });
-    /* slur groups (>=2 note heads): their jianpu characters are tinted red
-       instead of drawing arc hooks */
     var slurNotes = {};
     (function markSlurs() {
       var i = 0;
-      while (i < notes.length) {
-        if (notes[i].rest || isCont(notes[i], notes[i - 1])) { i++; continue; }
+      while (i < sorted.length) {
+        if (sorted[i].rest || isCont(sorted[i], sorted[i - 1])) { i++; continue; }
         var j = i;
-        while (j + 1 < notes.length && isCont(notes[j + 1], notes[j])) j++;
+        while (j + 1 < sorted.length && isCont(sorted[j + 1], sorted[j])) j++;
         if (j > i) { for (var k3 = i; k3 <= j; k3++) slurNotes[k3] = true; }
         i = j + 1;
       }
     })();
-    var h = '', cumPx = [], prevBar = null;
+    var h = '', notesMeta = [];
     var LETTERS = 'asdfghj';
-    notes.forEach(function (n, i) {
-      var startB = noteStartBeats(n);
-      var leftPx = startB * pxPerBeat;
-      cumPx.push(leftPx);
-      var bar = (n.bar == null ? 1 : n.bar);
-      if (prevBar != null && bar !== prevBar) {
-        h += '<span class="dn bar" style="left:' + (barCum[bar] * pxPerBeat).toFixed(1) + 'px">\u2019</span>';
+    for (var bi = 1; bi < sortedBars.length; bi++) {
+      h += '<span class="dn barline" style="left:' + ((baseBeat + barCum[sortedBars[bi]]) * pxPerBeat).toFixed(1) + 'px">\u2019</span>';
+    }
+    var segStarts = sorted.map(function (n) { return baseBeat + noteStartBeats(n); });
+    var chronoStarts = segStarts.slice().sort(function (a, b) { return a - b; });
+    sorted.forEach(function (n, i) {
+      var absStartB = segStarts[i];
+      var leftPx = absStartB * pxPerBeat;
+      var nextStartB = secEndBeat;
+      for (var ci2 = 0; ci2 < chronoStarts.length; ci2++) {
+        if (chronoStarts[ci2] > absStartB + 1e-6) { nextStartB = chronoStarts[ci2]; break; }
       }
-      prevBar = bar;
+      var absEndB = Math.min(absStartB + (n.beats || u), nextStartB != null ? nextStartB : (absStartB + (n.beats || u)));
+      if (secEndBeat != null && absEndB > secEndBeat) absEndB = secEndBeat;
+      var globalIdx = noteOffset + i;
+      notesMeta.push({ idx: globalIdx, startBeat: absStartB, endBeat: absEndB });
+
       var d = jpDegOf(n, sc);
       var dm = noteCells[i].dm;
       var pre = '';
@@ -348,79 +486,156 @@
           else { for (var o2 = 0; o2 < -d.oct; o2++) octCh += 'z'; }
         }
       }
-      var sharpPre = d.sharp === 1 ? 'q' : '';
-      var flatHtml = d.sharp === -1 ? '<span class="acc">\u266d</span>' : '';
+      var sharpPre = n.rest ? '' : (d.sharp === 1 ? 'q' : '');
+      var flatHtml = (!n.rest && d.sharp === -1) ? '<span class="acc">\u266d</span>' : '';
       var letter = n.rest ? 'k' : LETTERS.charAt(d.deg - 1);
       var cls = 'dn' + (n.rest ? ' rst' : '') + (slurNotes[i] ? ' sl' : '');
-      h += '<span class="' + cls + '" data-i="' + i + '" style="left:' + leftPx.toFixed(1) + 'px">' +
+      h += '<span class="' + cls + '" data-i="' + globalIdx + '" style="left:' + leftPx.toFixed(1) + 'px">' +
         flatHtml + pre + sharpPre + octCh + ulCh + letter + (dm.aug ? 'L' : '') + '</span>';
-      noteCells[i].cells.forEach(function (cell, ci) {
-        if (cell.kind !== 'dash') return;
-        var cellBeat = startB + ci * u;
-        h += '<span class="dn dash' + (slurNotes[i] ? ' sl' : '') + '" data-dash="' + i + '" data-at="' + (cellBeat * pxPerBeat).toFixed(1) + '" style="left:' + (cellBeat * pxPerBeat).toFixed(1) + 'px">' + cell.txt + '</span>';
+      noteCells[i].cells.forEach(function (cell) {
+        if (cell.kind !== 'dash' && cell.kind !== 'restCell') return;
+        var cellStartBeat = absStartB + cell.offsetBeat;
+        var cellEndBeat = Math.min(cellStartBeat + cell.durBeat, absEndB);
+        var extraCls = cell.kind === 'restCell' ? 'dn dash rst' : ('dn dash' + (slurNotes[i] ? ' sl' : ''));
+        h += '<span class="' + extraCls + '" data-dash="' + globalIdx + '" data-start="' + cellStartBeat.toFixed(4) + '" data-end="' + cellEndBeat.toFixed(4) + '" style="left:' + (cellStartBeat * pxPerBeat).toFixed(1) + 'px">' + cell.txt + '</span>';
       });
     });
-    /* final double bar */
-    h += '<span class="dn bar" style="left:' + (runB * pxPerBeat).toFixed(1) + 'px">//</span>';
-    return { html: h, cumPx: cumPx, pxPerBeat: pxPerBeat, W: W, dashPx: u * pxPerBeat };
+    if (isLastVocal) {
+      h += '<span class="dn barline" style="left:' + ((baseBeat + runB) * pxPerBeat).toFixed(1) + 'px">//</span>';
+    } else {
+      h += '<span class="dn barline" style="left:' + ((baseBeat + runB) * pxPerBeat).toFixed(1) + 'px">\u2019</span>';
+    }
+    return { html: h, notesMeta: notesMeta, nextOffset: noteOffset + sorted.length };
+  }
+  function jpBuildFullTrack(u, sc, W) {
+    var spb = (song && song.spb) || 0.75;
+    var bpb = (song && song.bpb) || (parseInt(String(sc.time || '4/4').split('/')[0], 10) || 4);
+    var pxPerBeat = spb * W / 7.5;
+    var sections = (song && song.sections) || [];
+    var html = '', notesMeta = [], noteOffset = 0;
+
+    if (sc.sections && sc.form) {
+      /* Section-based format: jianpu only on main vocal sections (verse / chorus) */
+      var bySec = {};
+      (sc.melody || []).forEach(function (n) {
+        var si = n.sec;
+        if (si == null) return;
+        if (!bySec[si]) bySec[si] = [];
+        bySec[si].push(n);
+      });
+      var lastVocalSi = -1;
+      sections.forEach(function (s, si) {
+        if ((s.type === 'verse' || s.type === 'chorus') && bySec[si] && bySec[si].length) lastVocalSi = si;
+      });
+      sections.forEach(function (s, si) {
+        if (s.type !== 'verse' && s.type !== 'chorus') return;
+        var list = bySec[si];
+        if (!list || !list.length) return;
+        var sStart = (s.start - 1) * bpb;
+        var sEnd = (s.end - 1) * bpb;
+        var seg = jpBuildSegment(list, sc.chords || [], u, sc, sStart, sEnd, si === lastVocalSi, pxPerBeat, noteOffset);
+        html += seg.html;
+        notesMeta = notesMeta.concat(seg.notesMeta);
+        noteOffset = seg.nextOffset;
+      });
+    } else {
+      var lastVocalIdx = -1;
+      sections.forEach(function (s, idx) {
+        if (s.type === 'verse' || s.type === 'chorus') lastVocalIdx = idx;
+      });
+      sections.forEach(function (s, idx) {
+        var list = null, chordList = null;
+        if (s.type === 'verse') {
+          list = sc.melody || [];
+          chordList = sc.chords || [];
+        } else if (s.type === 'chorus') {
+          list = sc.melody_chorus || [];
+          chordList = sc.chords_chorus || [];
+        }
+        if (!list || !list.length) return;
+        var seg = jpBuildSegment(list, chordList, u, sc, s.start, s.end, idx === lastVocalIdx, pxPerBeat, noteOffset);
+        html += seg.html;
+        notesMeta = notesMeta.concat(seg.notesMeta);
+        noteOffset = seg.nextOffset;
+      });
+    }
+    notesMeta.sort(function (a, b) { return a.startBeat - b.startBeat; });
+    return { html: html, notesMeta: notesMeta, pxPerBeat: pxPerBeat, W: W };
   }
   function updateJianpu(beat, sec) {
     var strip = document.getElementById('jianpuStrip');
     var track = document.getElementById('jianpuTrack');
     if (!strip || !track || !song || !song.score || !sec) return;
-    if (jpState.song !== song) { jpState.song = song; jpState.trackKey = ''; jpState.cur = -2; jpState.dashCur = -2; }
-    var sc = song.score, type = sec.type;
-    if (!jpShow || (type !== 'verse' && type !== 'chorus')) {
+    if (jpState.song !== song) {
+      jpState.song = song;
+      jpState.trackKey = '';
+      jpState.notesMeta = [];
+      jpState.dns = null;
+      jpState.cur = -2;
+      jpState.dashCur = -2;
+    }
+    if (!jpShow) {
+      strip.classList.add('is-idle');
+      if (track.innerHTML) track.innerHTML = '';
+      jpState.trackKey = '';
+      return;
+    }
+    var sc = song.score;
+    var hasAnyNotes = (sc.melody && sc.melody.length) || (sc.melody_chorus && sc.melody_chorus.length);
+    if (!hasAnyNotes) {
       strip.classList.add('is-idle');
       if (track.innerHTML) track.innerHTML = '';
       jpState.trackKey = '';
       return;
     }
     strip.classList.remove('is-idle');
-    var notes = (type === 'chorus' ? (sc.melody_chorus || []) : (sc.melody || [])).slice();
-    notes.sort(function (a, b) { return ((a.bar || 1) - (b.bar || 1)) || ((a.beat || 1) - (b.beat || 1)); });
-    if (!notes.length) {
-      if (track.innerHTML) track.innerHTML = '';
-      jpState.trackKey = '';
-      return;
-    }
-    var local = beat - sec.start;
     var denom = parseInt(String(sc.time || '4/4').split('/')[1], 10) || 4;
     var u = 4 / denom;
-    var trackKey = type + '|' + notes.length + '|' + (notes[0].bar || 1) + ':' + (notes[0].deg || 0) + ':' + (notes[notes.length - 1].bar || 0);
     var W = strip.clientWidth;
+    var trackKey = (song.duration || 0).toFixed(2) + '|' + ((sc.melody && sc.melody.length) || 0) + '|' + ((sc.melody_chorus && sc.melody_chorus.length) || 0);
     if (jpState.trackKey !== trackKey || jpState.W !== W) {
       jpState.trackKey = trackKey;
       jpState.W = W;
-      var built = jpBuildTrack(notes, u, sc);
-      jpState.cumPx = built.cumPx;
+      var built = jpBuildFullTrack(u, sc, W);
+      jpState.notesMeta = built.notesMeta;
       jpState.pxPerBeat = built.pxPerBeat;
-      jpState.dashPx = built.dashPx;
       track.innerHTML = built.html;
+      jpState.dns = track.querySelectorAll('.dn[data-i]');
       jpState.dashes = Array.prototype.map.call(track.querySelectorAll('.dn.dash'), function (el) {
-        return { el: el, at: parseFloat(el.getAttribute('data-at')) };
+        return {
+          el: el,
+          start: parseFloat(el.getAttribute('data-start')),
+          end: parseFloat(el.getAttribute('data-end'))
+        };
       });
       jpState.cur = -2;
       jpState.dashCur = -2;
     }
     var spb = song.spb || 0.75;
-    var tx = (2.7 - local * spb) / 7.5 * W;
+    var tx = (2.7 - beat * spb) / 7.5 * W;
     track.style.transform = 'translateX(' + tx.toFixed(1) + 'px)';
-    var lp = local * jpState.pxPerBeat, cumPx = jpState.cumPx, ci = -1;
-    for (var j = 0; j < cumPx.length; j++) {
-      if (lp >= cumPx[j] - 1e-6) ci = j; else break;
+
+    var meta = jpState.notesMeta, ci = -1;
+    for (var j = 0; j < meta.length; j++) {
+      if (beat >= meta[j].startBeat - 1e-6 && beat < meta[j].endBeat - 1e-6) {
+        ci = meta[j].idx;
+      } else if (meta[j].startBeat > beat + 1e-6) {
+        break;
+      }
     }
     if (ci !== jpState.cur) {
+      if (jpState.dns && jpState.cur >= 0 && jpState.dns[jpState.cur]) {
+        jpState.dns[jpState.cur].classList.remove('cur');
+      }
       jpState.cur = ci;
-      var dns = track.querySelectorAll('.dn[data-i]');
-      for (var k = 0; k < dns.length; k++) {
-        dns[k].classList.toggle('cur', parseInt(dns[k].getAttribute('data-i'), 10) === ci);
+      if (jpState.dns && ci >= 0 && jpState.dns[ci]) {
+        jpState.dns[ci].classList.add('cur');
       }
     }
     var dci = -1;
     for (var d = 0; d < jpState.dashes.length; d++) {
       var dd = jpState.dashes[d];
-      if (lp >= dd.at - 1e-6 && lp < dd.at + jpState.dashPx) { dci = d; break; }
+      if (beat >= dd.start - 1e-6 && beat < dd.end - 1e-6) { dci = d; break; }
     }
     if (dci !== jpState.dashCur) {
       if (jpState.dashCur >= 0 && jpState.dashes[jpState.dashCur]) jpState.dashes[jpState.dashCur].el.classList.remove('cur');
@@ -441,7 +656,7 @@
 
         var sec = song.sectionAt(beat);
     /* 橫條（字幕列）依段落換色 */
-    var barEl = document.querySelector('.bar');
+    var barEl = document.getElementById('subtitle');
     if (barEl) {
       barEl.classList.remove('sec-verse', 'sec-chorus', 'sec-intro',
                              'sec-interlude', 'sec-outro');
@@ -488,6 +703,8 @@
       b.textContent = label;
       b.addEventListener('click', function () {
         if (!player || !ready) return;
+        startKeepAliveAudio();
+        unlock();
         var was = transport.playing;
         player.seek(beat * song.spb + 0.12);
         if (!was) { startPlayback(); }
@@ -514,6 +731,7 @@
         e.preventDefault();
         if (player && transport && transport.playing) player.pause();
         if (piano) piano.stopAll();
+        stopKeepAliveAudio();
         window.parent.postMessage({ type: 'hymn-karaoke-action', action: 'lyrics', book: Number(book), hymn: Number(hymnNo) }, '*');
       }
     });
@@ -525,6 +743,7 @@
         e.preventDefault();
         if (player && transport && transport.playing) player.pause();
         if (piano) piano.stopAll();
+        stopKeepAliveAudio();
         window.parent.postMessage({ type: 'hymn-karaoke-action', action: 'home' }, '*');
       }
     });
@@ -545,6 +764,7 @@
 
   function startPlayback() {
     if (!player || !ready) return;
+    startKeepAliveAudio();
     if (player.ended || transport.offset >= song.duration - 0.01) player.seek(0);
     var playBtn = $('#play');
     if (ctx.state === 'running') {
@@ -740,6 +960,7 @@
         document.body.classList.add('show-foot');
         $('#statusText').textContent = '此首詩歌尚無伴奏樂譜資料，請點擊右上角切回純歌詞頁';
       } else {
+        startKeepAliveAudio();
         pendingAutoPlay = true;
         document.body.classList.add('show-foot');
         $('#statusText').textContent = '樂譜載入中，完成後將自動開始播放…';
@@ -749,6 +970,7 @@
     if (transport.playing) {
       player.pause();
     } else {
+      startKeepAliveAudio();
       startPlayback();
     }
   });

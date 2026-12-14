@@ -241,11 +241,11 @@ body.bpm-font #subtitle { font-family: 'BpmFont', "Microsoft JhengHei", sans-ser
   will-change: transform;
 }
 .jianpu-strip .dn { position: absolute; top: 0; line-height: 1; }
-.jianpu-strip .dn.bar { transform: translateX(-50%); }
+.jianpu-strip .dn.barline { transform: translateX(-50%); }
 .jianpu-strip .dn.dash { opacity: .85; }
 .jianpu-strip .acc { font-size: .68em; vertical-align: .35em; margin-right: .05em; }
-.jianpu-strip .rst { opacity: .55; }
-.jianpu-strip .cur { color: var(--amber); font-weight: 700; }
+.jianpu-strip .rst { opacity: .88; color: #cbd5e1; }
+.jianpu-strip .cur { color: var(--amber); font-weight: 700; opacity: 1; }
 .jianpu-strip .dn.sl { color: #e11d48; }
 .jianpu-strip .dn.sl.cur, .jianpu-strip .dn.cur { color: var(--amber); }
 
@@ -316,7 +316,7 @@ body.bpm-font #subtitle { font-family: 'BpmFont', "Microsoft JhengHei", sans-ser
   overflow: hidden;
 }
 
-.bar {
+.dock-inner > .bar {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -327,9 +327,9 @@ body.bpm-font #subtitle { font-family: 'BpmFont', "Microsoft JhengHei", sans-ser
   transition: background .3s, border-color .3s;
   border: 1px solid transparent;
 }
-.bar.sec-verse  { background: linear-gradient(180deg, rgba(14, 42, 27, 0.85), rgba(10, 26, 18, 0.9)); border-color: rgba(34, 197, 94, 0.18); }
-.bar.sec-chorus { background: linear-gradient(180deg, rgba(43, 29, 6, 0.85), rgba(28, 20, 5, 0.9)); border-color: rgba(245, 158, 11, 0.22); }
-.bar.sec-intro, .bar.sec-interlude, .bar.sec-outro {
+.dock-inner > .bar.sec-verse  { background: linear-gradient(180deg, rgba(14, 42, 27, 0.85), rgba(10, 26, 18, 0.9)); border-color: rgba(34, 197, 94, 0.18); }
+.dock-inner > .bar.sec-chorus { background: linear-gradient(180deg, rgba(43, 29, 6, 0.85), rgba(28, 20, 5, 0.9)); border-color: rgba(245, 158, 11, 0.22); }
+.dock-inner > .bar.sec-intro, .dock-inner > .bar.sec-interlude, .dock-inner > .bar.sec-outro {
   background: linear-gradient(180deg, rgba(14, 22, 48, 0.85), rgba(10, 16, 36, 0.9)); border-color: rgba(99, 102, 241, 0.2);
 }
 
@@ -360,7 +360,7 @@ body.bpm-font #subtitle { font-family: 'BpmFont', "Microsoft JhengHei", sans-ser
 .sub-prev { display: none; }
 .sub-cur {
   flex: none;
-  font-size: calc(1.42rem * var(--vscale) * var(--lyric-scale, 1));
+  font-size: var(--sub-cur-size, calc(1.42rem * var(--vscale) * var(--lyric-scale, 1)));
   font-weight: 600;
   line-height: 1.45;
   letter-spacing: 0.01em;
@@ -369,18 +369,27 @@ body.bpm-font #subtitle { font-family: 'BpmFont', "Microsoft JhengHei", sans-ser
   text-wrap: balance;
 }
 .sub-next {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: hidden;
   margin-top: calc(6px * var(--vscale));
   color: var(--dim);
-  font-size: calc(1.04rem * var(--vscale) * var(--lyric-scale, 1));
+  font-size: var(--sub-next-size, calc(1.04rem * var(--vscale) * var(--lyric-scale, 1)));
   line-height: 1.5;
   white-space: normal;
   text-wrap: balance;
 }
 .sub-line { display: block; }
 .sub-next .sub-line { opacity: .9; }
+.sub-next .sub-next-tag {
+  margin-top: calc(6px * var(--vscale));
+  font-size: calc(0.72rem * var(--vscale));
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--indigo);
+  opacity: 0.9;
+}
 
 .ch { color: #7a839c; transition: color 0.08s linear; }
 .ch.sung { color: #dfe4f3; }

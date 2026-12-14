@@ -88,6 +88,165 @@
     return n;
   }
 
+  /* 補齊樂譜省略的休止符（小節中段空白、完整小節後缺第 1 拍休止、非弱起小節尾缺拍），
+     與簡譜及和弦節拍對齊，避開弱起／切分／明確縮減小節。 */
+  function normalizeMelodyNotes(notes, chords, timeSig) {
+    if (!notes || !notes.length) return [];
+    var sorted = notes.slice().sort(function (a, b) {
+      var ab = a.bar == null ? 1 : a.bar, bb = b.bar == null ? 1 : b.bar;
+      if (ab !== bb) return ab - bb;
+      return (a.beat || 1) - (b.beat || 1);
+    });
+    var bpbBar = beatsPerBar(timeSig);
+    var byBar = {};
+    var bars = [];
+    sorted.forEach(function (n) {
+      var b = n.bar == null ? 1 : n.bar;
+      if (!byBar[b]) { byBar[b] = []; bars.push(b); }
+      byBar[b].push(n);
+    });
+    bars.sort(function (a, b) { return a - b; });
+    if (!bars.length) return sorted;
+
+    var hist = {};
+    var startI = bars.length > 2 ? 1 : 0;
+    var endI = bars.length > 2 ? bars.length - 1 : bars.length;
+    for (var hi = startI; hi < endI; hi++) {
+      var arrH = byBar[bars[hi]];
+      var maxEH = 0;
+      for (var hj = 0; hj < arrH.length; hj++) {
+        var eh = (arrH[hj].beat || 1) + (arrH[hj].beats || 0) - 1;
+        if (eh > maxEH) maxEH = eh;
+      }
+      var q = Math.round(maxEH * 4) / 4;
+      if (q > 0) hist[q] = (hist[q] || 0) + 1;
+    }
+    var fullBar = bpbBar;
+    var bestCnt = -1, bestVal = bpbBar;
+    Object.keys(hist).forEach(function (k) {
+      var v = parseFloat(k), cnt = hist[k];
+      if (cnt > bestCnt || (cnt === bestCnt && v > bestVal)) {
+        bestCnt = cnt; bestVal = v;
+      }
+    });
+    if (bestCnt > 0) fullBar = bestVal;
+
+    var chordEndAtBar = {};
+    (chords || []).forEach(function (c) {
+      var rem = c.beats || 0, cb = c.bar == null ? 1 : c.bar, sb = c.beat || 1, guard = 0;
+      while (rem > 0.05 && guard++ < 32) {
+        var take = Math.min(rem, Math.max(0.25, fullBar - (sb - 1)));
+        var endInB = (sb - 1) + take;
+        if (chordEndAtBar[cb] == null || endInB > chordEndAtBar[cb]) chordEndAtBar[cb] = endInB;
+        rem -= take; cb++; sb = 1;
+      }
+    });
+
+    function barSpan(b) {
+      var arr = byBar[b];
+      var minBeat = arr[0].beat || 1, maxEnd = 0, sumBeats = 0;
+      for (var i = 0; i < arr.length; i++) {
+        var e = (arr[i].beat || 1) + (arr[i].beats || 0) - 1;
+        if (e > maxEnd) maxEnd = e;
+        sumBeats += (arr[i].beats || 0);
+      }
+      return { minBeat: minBeat, maxEnd: maxEnd, sumBeats: sumBeats };
+    }
+
+    var firstSpan = barSpan(bars[0]);
+    var lastSpan = barSpan(bars[bars.length - 1]);
+    var repeatLateCount = 0;
+    for (var ri = 1; ri < bars.length; ri++) {
+      var rPrev = barSpan(bars[ri - 1]);
+      var rCur = barSpan(bars[ri]);
+      var prevOverflow = Math.max(0, rPrev.maxEnd - fullBar);
+      if (rPrev.maxEnd >= fullBar - 0.05 && rCur.minBeat > 1.05 + prevOverflow) {
+        repeatLateCount++;
+      }
+    }
+    var isOpeningPickupBar0 =
+      (firstSpan.minBeat > 1.05 && !(repeatLateCount >= 2 && lastSpan.maxEnd >= fullBar - 0.05)) ||
+      (bars[0] === 0 && firstSpan.sumBeats < fullBar - 0.05) ||
+      (firstSpan.minBeat <= 1.05 && firstSpan.sumBeats <= fullBar * 0.5 + 0.05 &&
+        lastSpan.maxEnd < fullBar - 0.05 && Math.abs((firstSpan.sumBeats + lastSpan.maxEnd) - fullBar) <= 0.6);
+    var isPickupSong = isOpeningPickupBar0 && lastSpan.maxEnd < fullBar - 0.05;
+
+    var out = [];
+    for (var bi = 0; bi < bars.length; bi++) {
+      var b = bars[bi];
+      var arr = byBar[b];
+      var curSpan = barSpan(b);
+      var firstBeat = arr[0].beat || 1;
+      var sampleSec = arr[0].sec;
+
+      var insertLeading = false;
+      var leadStartBeat = 1;
+      if (firstBeat > 1.05) {
+        if (bi > 0) {
+          var prevSpan = barSpan(bars[bi - 1]);
+          var pOver = Math.max(0, prevSpan.maxEnd - fullBar);
+          if (prevSpan.maxEnd >= fullBar - 0.05 && (firstBeat - 1) > pOver + 0.05) {
+            insertLeading = true;
+            leadStartBeat = 1 + pOver;
+          }
+        } else if (!isOpeningPickupBar0 && repeatLateCount >= 2 && lastSpan.maxEnd >= fullBar - 0.05) {
+          insertLeading = true;
+          leadStartBeat = 1;
+        }
+      }
+      if (insertLeading && firstBeat - leadStartBeat > 0.05) {
+        out.push({
+          bar: b, beat: leadStartBeat,
+          beats: Math.round((firstBeat - leadStartBeat) * 10000) / 10000,
+          rest: true, deg: 0, midi: 0, sec: sampleSec, _synth: true
+        });
+      }
+
+      var cursor = firstBeat;
+      for (var ni = 0; ni < arr.length; ni++) {
+        var n = arr[ni];
+        var nb = n.beat || 1, nd = n.beats || 0;
+        if (nb > cursor + 0.05) {
+          out.push({
+            bar: b, beat: cursor,
+            beats: Math.round((nb - cursor) * 10000) / 10000,
+            rest: true, deg: 0, midi: 0, sec: n.sec, _synth: true
+          });
+        }
+        out.push(n);
+        if (nb + nd > cursor) cursor = nb + nd;
+      }
+
+      var barEnd = cursor - 1;
+      var prevSpan2 = bi > 0 ? barSpan(bars[bi - 1]) : null;
+      var nextSpan = (bi + 1 < bars.length) ? barSpan(bars[bi + 1]) : null;
+      var prevPairSplit = !!(prevSpan2 && prevSpan2.minBeat <= 1.05 && prevSpan2.sumBeats < fullBar - 0.05 &&
+        Math.abs((prevSpan2.sumBeats + curSpan.sumBeats) - fullBar) < 0.08);
+      var nextPairSplit = !!(nextSpan && nextSpan.minBeat <= 1.05 && nextSpan.sumBeats < fullBar - 0.05 &&
+        Math.abs((curSpan.sumBeats + nextSpan.sumBeats) - fullBar) < 0.08);
+      var chCov = chordEndAtBar[b];
+      var chordContradicts = (chCov != null && chCov < fullBar - 0.05 && Math.abs(chCov - barEnd) < 0.15);
+
+      if (barEnd < fullBar - 0.05 &&
+          firstBeat <= 1.05 &&
+          !(bi === 0 && isOpeningPickupBar0) &&
+          !(isPickupSong && bi === bars.length - 1) &&
+          !(nextSpan && nextSpan.minBeat > 1.05) &&
+          !prevPairSplit &&
+          !nextPairSplit &&
+          !chordContradicts) {
+        var restBeats = Math.round((fullBar - barEnd) * 10000) / 10000;
+        if (restBeats > 0.05) {
+          out.push({
+            bar: b, beat: barEnd + 1, beats: restBeats,
+            rest: true, deg: 0, midi: 0, sec: sampleSec, _synth: true
+          });
+        }
+      }
+    }
+    return out;
+  }
+
   function isHan(ch) {
     return /[\u3400-\u9fff]/.test(ch);
   }
@@ -300,23 +459,22 @@
     var events = [];
     var chordTimeline = [];
 
-    /* ---- cumulative bar timeline --------------------------------------- */
-    /* 印刷譜的小節不必然滿拍：段首 pickup、段尾短小節、跨行/跨段的切半
-       小節都是印刷的事實。每段用自己的「各小節實際拍數 → 累積時間」表，
-       事件時間 = 該小節起點 + (beat-1)；段落背靠背相接，跨段切半小節
-       自然連續。 */
+    /* ---- cumulative bar timeline (using normalized melody notes) ---------- */
     function buildBarMap(notes) {
       var sums = {};
       (notes || []).forEach(function (n) {
-        sums[n.bar] = (sums[n.bar] || 0) + (n.beats || 0);
+        var b = n.bar == null ? 1 : n.bar;
+        sums[b] = (sums[b] || 0) + (n.beats || 0);
       });
       var cum = {}, t = 0;
       Object.keys(sums).map(Number).sort(function (a, b) { return a - b; })
         .forEach(function (b) { cum[b] = t; t += sums[b]; });
       return { cum: cum, total: t };
     }
-    var vMap = buildBarMap(score.melody);
-    var cMap = buildBarMap(score.melody_chorus);
+    var normMelody = normalizeMelodyNotes(score.melody, score.chords, score.time);
+    var normChorus = normalizeMelodyNotes(score.melody_chorus, score.chords_chorus, score.time);
+    var vMap = buildBarMap(normMelody);
+    var cMap = buildBarMap(normChorus);
     function timeOf(isChorus, bar, beat) {
       var m = isChorus ? cMap : vMap;
       var c0 = m.cum[bar];
@@ -1428,15 +1586,54 @@
     }).join('');
   }
 
-  /* prev/next 可為單行（陣列元素是字元物件）或多行（陣列元素是行陣列） */
+  /* prev/next 可為單行（陣列元素是字元物件）或多行（陣列元素是行陣列或段落標籤物件） */
   function linesHtmlMulti(x) {
     if (!x || !x.length) return '';
     if (x[0] && x[0].ch !== undefined) {
       return '<div class="sub-line dim">' + lineHtml(x, 'dim', null) + '</div>';
     }
     return x.map(function (ln) {
+      if (ln && ln.kind === 'tag') {
+        var safe = String(ln.label || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+        return '<div class="sub-next-tag">' + safe + '</div>';
+      }
       return '<div class="sub-line dim">' + lineHtml(ln, 'dim', null) + '</div>';
     }).join('');
+  }
+
+  function findSectionIndex(song, sec) {
+    var secs = song && song.sections;
+    if (!secs || !sec) return -1;
+    for (var i = 0; i < secs.length; i++) {
+      if (secs[i] === sec) return i;
+    }
+    return -1;
+  }
+
+  function sectionLabel(sec) {
+    if (!sec) return '';
+    return sec.type === 'chorus' ? '\u526f\u6b4c' : '\u7b2c ' + ((sec.verse || 0) + 1) + ' \u7bc0';
+  }
+
+  function collectUpcomingLines(song, startSecIdx, limit, out) {
+    var secs = song && song.sections;
+    if (!secs || limit <= 0) return;
+    var used = out.length;
+    for (var i = startSecIdx; i < secs.length && used < limit; i++) {
+      var s = secs[i];
+      if (!s || (s.type !== 'verse' && s.type !== 'chorus')) continue;
+      var vd = s.vi != null ? song.verses[s.vi] : song.verses[s.verse];
+      if (!vd || !vd.lines || !vd.lines.length) continue;
+      if (used > 0) {
+        if (limit - used < 2) break;
+        out.push({ kind: 'tag', label: sectionLabel(s) });
+        used += 1;
+      }
+      for (var k = 0; k < vd.lines.length && used < limit; k++) {
+        out.push(vd.lines[k]);
+        used += 1;
+      }
+    }
   }
 
   function SubtitleView(root, song) {
@@ -1448,18 +1645,19 @@
   }
 
   /* 依底欄（#subtitle）可用高度自動決定後續行數：只顯目前行＋後續行
-     （不顯前一行），高螢幕多顯幾行、矮螢幕少顯；後續上限 6 行，
-     且不超過「跳到」列下方的空間，避免底欄遮住跳到列 */
+     （不顯前一行），高螢幕多顯幾行、矮螢幕少顯；上限 14 行並以實際容器高度裁剪 */
   SubtitleView.prototype.fitCounts = function () {
-    var fb = { prev: 0, next: 2 };
+    var fb = { prev: 0, next: 4 };
     var root = this.root;
     if (!root) return fb;
     var ds = document.documentElement.dataset || {};
     var budget = root.clientHeight || root.getBoundingClientRect().height || 180;
+    var rootStyleCs = getComputedStyle(document.documentElement);
     var cacheKey = window.innerWidth + 'x' + window.innerHeight + '|' +
       (ds.device || '') + '|' + (ds.orient || '') + '|' + Math.round(budget) + '|' +
-      (getComputedStyle(document.documentElement).getPropertyValue('--lyric-scale') || '') + '|' +
-      (getComputedStyle(document.documentElement).getPropertyValue('--vscale') || '') + '|' +
+      (rootStyleCs.getPropertyValue('--lyric-scale') || '') + '|' +
+      (rootStyleCs.getPropertyValue('--sub-cur-size') || '') + '|' +
+      (rootStyleCs.getPropertyValue('--vscale') || '') + '|' +
       document.body.classList.contains('bpm-font') + '|' + root.clientWidth;
     if (this._fitCacheKey === cacheKey && this._fitCache) return this._fitCache;
     var nextEl = root.querySelector('.sub-next');
@@ -1473,12 +1671,14 @@
       if (!lh || lh <= 0) return fs * 1.6;
       return lh < 5 ? fs * lh : lh;
     }
+    var rootCs = getComputedStyle(root);
+    var padV = (parseFloat(rootCs.paddingTop) || 0) + (parseFloat(rootCs.paddingBottom) || 0);
     var sideLH = linePx(nextEl);
     var curLH = linePx(curEl);
     var metaH = metaEl ? metaEl.getBoundingClientRect().height + 6 : 24;
-    var usable = budget - metaH - curLH - 8;
+    var usable = budget - padV - metaH - curLH - 8;
     var side = usable > 0 ? Math.floor(usable / sideLH) : 0;
-    if (side > 6) side = 6;
+    if (side > 14) side = 14;
     var counts = { prev: 0, next: side };
     this._fitCacheKey = cacheKey;
     this._fitCache = counts;
@@ -1489,6 +1689,7 @@
     var song = this.song;
     var label, prev = null, cur = null, next = null, key;
     var sec = state.sec;
+    var secIdx = findSectionIndex(song, sec);
     var vd = (sec.type === 'verse' || sec.type === 'chorus')
       ? (sec.vi != null ? song.verses[sec.vi] : song.verses[sec.verse])
       : null;
@@ -1498,36 +1699,63 @@
       vd.display = splitLines(vd.text);
     }
 
+    var counts = this.fitCounts();
+
     if ((sec.type === 'verse' || sec.type === 'chorus') && vd) {
       var li = lineIndexFor(vd, state.info.idx);
-      label = sec.type === 'chorus' ? '\u526f\u6b4c' : '\u7b2c ' + (sec.verse + 1) + ' \u7bc0';
-      /* 多行視窗：不顯前一行，目前行＋後續行數依底欄高度自動調整（見 fitCounts） */
-      var counts = this.fitCounts();
+      label = sectionLabel(sec);
+      /* 多行視窗：目前行＋後續行數（含下一段預告）依底欄高度自動調整 */
       var totalLines = vd.lines.length;
       var winEnd = Math.min(totalLines, li + 1 + counts.next);
       prev = [];
       cur = vd.lines[li];
       next = vd.lines.slice(li + 1, winEnd);
+      if (next.length < counts.next && secIdx >= 0) {
+        collectUpcomingLines(song, secIdx + 1, counts.next, next);
+      }
       key = 's' + (sec.vi != null ? sec.vi : sec.verse) + '-' + li + '-n' + counts.next;
     } else {
       var type = sec.type;
       label = type === 'intro' ? '\u524d\u594f' : type === 'interlude' ? '\u9593\u594f' : '\u5c3e\u594f';
       var status = type === 'intro' ? '\u524d\u594f' : type === 'interlude' ? '\u9593\u594f' : '\u5c3e\u594f';
       cur = [{ ch: status, idx: -2 }];
-      if (type === 'intro') {
-        next = song.verses[0].lines[0];
-      } else if (type === 'interlude') {
-        var nx = song.verses[sec.nextSlot != null ? sec.nextSlot : sec.next];
-        next = nx ? nx.lines[0] : null;
+      next = [];
+      if (type === 'intro' || type === 'interlude') {
+        if (secIdx >= 0) {
+          collectUpcomingLines(song, secIdx + 1, counts.next, next);
+        } else if (type === 'intro' && song.verses[0]) {
+          next = song.verses[0].lines.slice(0, counts.next);
+        } else if (type === 'interlude') {
+          var nx = song.verses[sec.nextSlot != null ? sec.nextSlot : sec.next];
+          if (nx) next = nx.lines.slice(0, counts.next);
+        }
       }
       key = type + (sec.verse != null ? sec.verse : '') +
-        (sec.next != null ? '-' + sec.next : '');
+        (sec.next != null ? '-' + sec.next : '') + '-n' + counts.next;
     }
 
     this.root.querySelector('.sub-verse').textContent = label;
-        this.root.querySelector('.sub-prev').innerHTML = linesHtmlMulti(prev);
+    this.root.querySelector('.sub-prev').innerHTML = linesHtmlMulti(prev);
     this.root.querySelector('.sub-cur').innerHTML = cur ? lineHtml(cur, 'cur', null) : '';
-    this.root.querySelector('.sub-next').innerHTML = linesHtmlMulti(next);
+    var nextEl = this.root.querySelector('.sub-next');
+    nextEl.innerHTML = linesHtmlMulti(next);
+
+    /* 若目前行或後續行因字體放大而換行，裁除超出可用高度的尾端行避免半行截斷 */
+    var maxH = nextEl.clientHeight;
+    if (maxH > 0) {
+      var items = Array.prototype.slice.call(nextEl.children);
+      for (var k = items.length - 1; k >= 0; k--) {
+        var el = items[k];
+        if (el.offsetTop + el.offsetHeight > maxH + 1) {
+          nextEl.removeChild(el);
+        } else {
+          break;
+        }
+      }
+      while (nextEl.lastElementChild && nextEl.lastElementChild.classList.contains('sub-next-tag')) {
+        nextEl.removeChild(nextEl.lastElementChild);
+      }
+    }
 
     this.spans = {};
     var nodes = this.root.querySelectorAll('.sub-cur .ch');
@@ -1542,14 +1770,15 @@
     var sec = this.song.sectionAt(beat);
     var info = activeInfo(this.song, sec, beat);
     var state = { sec: sec, info: info };
+    var nextCount = this.fitCounts().next;
     var key;
     if (sec.type === 'verse' || sec.type === 'chorus') {
       var vd = sec.vi != null ? this.song.verses[sec.vi] : this.song.verses[sec.verse];
       key = 's' + (sec.vi != null ? sec.vi : sec.verse) + '-' + lineIndexFor(vd, info.idx) +
-        '-n' + this.fitCounts().next;
+        '-n' + nextCount;
     } else {
       key = sec.type + (sec.verse != null ? sec.verse : '') +
-        (sec.next != null ? '-' + sec.next : '');
+        (sec.next != null ? '-' + sec.next : '') + '-n' + nextCount;
     }
     if (key !== this.key) this.render(state);
 
@@ -1656,6 +1885,7 @@
 
   global.HymnKaraoke = {
     buildSong: buildSong,
+    normalizeNotes: normalizeMelodyNotes,
     Piano: Piano,
     Transport: Transport,
     Player: Player,
