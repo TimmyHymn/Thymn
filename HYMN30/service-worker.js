@@ -1,5 +1,4 @@
 const CACHE_NAME = 'hymn-book-v10';
-const HYMN_SONG_URL = 'https://timmyhymn.github.io/Thymn/hymnSong.js';
 const ASSETS_TO_CACHE = [
   './',
   'https://timmyhymn.github.io/Thymn/HYMN30/index.html',
@@ -27,6 +26,7 @@ const ASSETS_TO_CACHE = [
   'https://timmyhymn.github.io/Thymn/TimmyS192.png',
   'https://timmyhymn.github.io/Thymn/TimmyS512.png',
   'https://timmyhymn.github.io/Thymn/hymns.js',
+  'https://timmyhymn.github.io/Thymn/hymnSong.js',
   HYMN_SONG_URL
 ];
 
