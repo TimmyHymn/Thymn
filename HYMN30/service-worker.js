@@ -27,7 +27,6 @@ const ASSETS_TO_CACHE = [
   'https://timmyhymn.github.io/Thymn/TimmyS512.png',
   'https://timmyhymn.github.io/Thymn/hymns.js',
   'https://timmyhymn.github.io/Thymn/hymnSong.js',
-  HYMN_SONG_URL
 ];
 
 // Install event - install assets including remote hymnSong.js on user device for offline use
