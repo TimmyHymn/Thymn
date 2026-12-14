@@ -223,10 +223,10 @@ body.bpm-font #subtitle { font-family: 'BpmFont', "Microsoft JhengHei", sans-ser
 .jianpu-strip {
   position: relative;
   overflow: hidden;
-  height: calc(50px * var(--vscale));
+  height: calc(64px * var(--vscale));
   margin-top: calc(6px * var(--vscale));
   font-family: 'JianPu', "Microsoft JhengHei", sans-serif;
-  font-size: calc(1.48rem * var(--vscale));
+  font-size: calc(1.92rem * var(--vscale));
   color: #aab3c9;
   transition: opacity 0.15s ease;
 }
@@ -236,7 +236,7 @@ body.bpm-font #subtitle { font-family: 'BpmFont', "Microsoft JhengHei", sans-ser
 .jianpu-track {
   position: absolute;
   left: 0;
-  top: -0.18em;
+  top: -0.14em;
   white-space: nowrap;
   will-change: transform;
 }
@@ -245,7 +245,7 @@ body.bpm-font #subtitle { font-family: 'BpmFont', "Microsoft JhengHei", sans-ser
 .jianpu-strip .dn.dash { opacity: .85; }
 .jianpu-strip .acc { font-size: .68em; vertical-align: .35em; margin-right: .05em; }
 .jianpu-strip .rst { opacity: .88; color: #cbd5e1; }
-.jianpu-strip .cur { color: var(--amber); font-weight: 700; opacity: 1; }
+.jianpu-strip .cur { color: var(--amber); font-weight: 700; opacity: 1; text-shadow: 0 0 12px rgba(255, 212, 121, 0.55); }
 .jianpu-strip .dn.sl { color: #e11d48; }
 .jianpu-strip .dn.sl.cur, .jianpu-strip .dn.cur { color: var(--amber); }
 
@@ -391,7 +391,7 @@ body.bpm-font #subtitle { font-family: 'BpmFont', "Microsoft JhengHei", sans-ser
   opacity: 0.9;
 }
 
-.ch { color: #7a839c; transition: color 0.08s linear; }
+.ch { color: #7a839c; }
 .ch.sung { color: #dfe4f3; }
 .ch.todo { color: #7a839c; }
 .ch.punct { color: inherit; opacity: 0.7; }
@@ -536,7 +536,7 @@ html[data-device="phone"][data-orient="landscape"] .app {
   gap: 6px;
 }
 html[data-device="phone"][data-orient="landscape"] .meta { display: none; }
-html[data-device="phone"][data-orient="landscape"] .jianpu-strip { height: calc(40px * var(--vscale)); }
+html[data-device="phone"][data-orient="landscape"] .jianpu-strip { height: calc(50px * var(--vscale)); font-size: calc(1.56rem * var(--vscale)); }
 html[data-device="phone"][data-orient="landscape"] .roll { height: calc(36px * var(--vscale)); }
 html[data-device="phone"][data-orient="landscape"] .home-btn { width: 34px; height: 34px; border-radius: 10px; }
 html[data-device="phone"][data-orient="landscape"] .home-btn svg { width: 18px; height: 18px; }

@@ -1766,9 +1766,13 @@
     this.key = key;
   };
 
-  SubtitleView.prototype.update = function (beat) {
-    var sec = this.song.sectionAt(beat);
-    var info = activeInfo(this.song, sec, beat);
+  SubtitleView.prototype.update = function (beat, leadSec) {
+    var defaultLead = (this.song && this.song.spb) ? Math.min(0.30, this.song.spb * 0.45) : 0.30;
+    var secLead = leadSec == null ? defaultLead : leadSec;
+    var leadBeat = (this.song && this.song.spb) ? (secLead / this.song.spb) : 0;
+    var hlBeat = beat + leadBeat;
+    var sec = this.song.sectionAt(hlBeat);
+    var info = activeInfo(this.song, sec, hlBeat);
     var state = { sec: sec, info: info };
     var nextCount = this.fitCounts().next;
     var key;
@@ -1825,7 +1829,7 @@
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.clearRect(0, 0, w, h);
 
-    var past = 2.7, future = 4.8;
+    var past = 1.6, future = 3.4;
     var t0 = t - past, t1 = t + future;
     var ms = 32, mx = 86;
     function x(time) { return (time - t0) / (t1 - t0) * w; }
