@@ -1,8 +1,11 @@
-const CACHE_NAME = 'hymn-book-v10';
+const CACHE_NAME = 'hymn-book-v12';
+const HYMN_SONG_URL = 'https://timmyhymn.github.io/Thymn/hymnSong.js';
 const ASSETS_TO_CACHE = [
   './',
   'https://timmyhymn.github.io/Thymn/HYMN30/index.html',
   'https://timmyhymn.github.io/Thymn/HYMN30/manifest.json',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/index-BEwYgx4f.js',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/index-BZ18cTGy.css',
   'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/index_bc2d7201.html',
   'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/style_30585ef1.css',
   'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/app_6d927625.js',
@@ -26,7 +29,7 @@ const ASSETS_TO_CACHE = [
   'https://timmyhymn.github.io/Thymn/TimmyS192.png',
   'https://timmyhymn.github.io/Thymn/TimmyS512.png',
   'https://timmyhymn.github.io/Thymn/hymns.js',
-  'https://timmyhymn.github.io/Thymn/hymnSong.js',
+  HYMN_SONG_URL
 ];
 
 // Install event - install assets including remote hymnSong.js on user device for offline use
