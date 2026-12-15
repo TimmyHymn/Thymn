@@ -1169,6 +1169,7 @@
     this.buffers = new Map();
     this.active = new Set();
     this.loaded = 0;
+    this.allLoaded = false;
     this.failed = false;
 
     this.master = ctx.createGain();
@@ -1209,15 +1210,35 @@
   Piano.prototype.load = function (base) {
     var self = this;
     if (this._loadPromise) return this._loadPromise;
+    var rawCache = null;
+    try {
+      var cacheHost = (window.parent && window.parent !== window && window.parent.location.origin === window.location.origin)
+        ? window.parent
+        : window;
+      if (!cacheHost.__hymnPianoRawCache) cacheHost.__hymnPianoRawCache = {};
+      rawCache = cacheHost.__hymnPianoRawCache;
+    } catch (e) {
+      rawCache = null;
+    }
+
     var jobs = SAMPLE_ROOTS.map(function (root) {
-      return fetch(base + 'samples/piano_' + root + '.mp3')
-        .then(function (res) {
-          if (!res.ok) throw new Error('piano sample ' + res.status);
-          var ct = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
-          if (ct.indexOf('text/html') !== -1) throw new Error('unexpected html response for sample');
-          return res.arrayBuffer();
-        })
-        .then(function (ab) { return decodeAudio(self.ctx, ab); })
+      var cachedRaw = rawCache && rawCache[root];
+      var abPromise = cachedRaw
+        ? Promise.resolve(cachedRaw)
+        : fetch(base + 'samples/piano_' + root + '.mp3')
+            .then(function (res) {
+              if (!res.ok) throw new Error('piano sample ' + res.status);
+              var ct = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
+              if (ct.indexOf('text/html') !== -1) throw new Error('unexpected html response for sample');
+              return res.arrayBuffer();
+            })
+            .then(function (ab) {
+              if (rawCache && ab && ab.byteLength > 0) rawCache[root] = ab;
+              return ab;
+            });
+
+      return abPromise
+        .then(function (ab) { return decodeAudio(self.ctx, ab.slice(0)); })
         .then(function (buf) {
           self.buffers.set(root, buf);
           self.loaded++;
@@ -1227,6 +1248,7 @@
         });
     });
     this._loadPromise = Promise.all(jobs).then(function () {
+      self.allLoaded = true;
       if (self.loaded === 0) {
         self.failed = true;
       }

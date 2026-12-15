@@ -985,23 +985,47 @@
         book: Number(book),
         hymn: Number(hymnNo),
         playing: playingVal,
-        timeSec: timeVal
+        timeSec: timeVal,
+        melody: player ? !!player.melody : true
       }, '*');
     } catch (e) {}
   }
 
+  var waitingForPianoSync = false;
   function applyRemotePlayback(cmd) {
     if (!cmd) return;
+    if (!cmd._receivedAt) cmd._receivedAt = Date.now();
     if (typeof cmd.mute === 'boolean') {
       applyClientMute(cmd.mute);
     }
-    if (!ready || !player || !transport || !song) {
+    if (!ready || !player || !transport || !song || !piano.allLoaded) {
       pendingRemoteSync = cmd;
+      if (!piano.allLoaded && !waitingForPianoSync) {
+        waitingForPianoSync = true;
+        piano.load('./').then(function () {
+          waitingForPianoSync = false;
+          if (pendingRemoteSync && ready && player && transport && song) {
+            var nextCmd = pendingRemoteSync;
+            pendingRemoteSync = null;
+            applyRemotePlayback(nextCmd);
+          }
+        });
+      }
       return;
     }
     isApplyingRemoteSync = true;
     try {
-      var targetTime = Math.max(0, Math.min(song.duration, Number(cmd.timeSec) || 0));
+      if (typeof cmd.melody === 'boolean') {
+        player.melody = cmd.melody;
+        var mBtn = $('#melodyBtn');
+        if (mBtn) {
+          mBtn.classList.toggle('on', player.melody);
+          mBtn.setAttribute('aria-pressed', String(player.melody));
+        }
+      }
+      var extraWait = cmd.playing && cmd._receivedAt ? Math.max(0, (Date.now() - cmd._receivedAt) / 1000) : 0;
+      var rawTarget = (Number(cmd.timeSec) || 0) + (extraWait < 8 ? extraWait : 0);
+      var targetTime = Math.max(0, Math.min(song.duration, rawTarget));
       var curTime = transport.time();
       if (Math.abs(curTime - targetTime) > 0.35 || (!cmd.playing && Math.abs(curTime - targetTime) > 0.08)) {
         player.seek(targetTime);
@@ -1076,6 +1100,16 @@
   function startPlayback() {
     if (!player || !ready) return;
     startKeepAliveAudio();
+    if (!piano.allLoaded) {
+      document.body.classList.add('show-foot');
+      $('#statusText').textContent = '\u8f09\u5165\u92fc\u7434\u97f3\u8272\u4e2d\u2026';
+      piano.load('./').then(function () {
+        if (!player || !ready) return;
+        if (!scoreError) document.body.classList.remove('show-foot');
+        if (!transport.playing) startPlayback();
+      });
+      return;
+    }
     if (player.ended || transport.offset >= song.duration - 0.01) player.seek(0);
     var playBtn = $('#play');
     if (ctx.state === 'running') {
@@ -1138,32 +1172,30 @@
     render(0);
     setPlaying(false);
 
-    if (piano.loaded > 0 || piano.failed) {
+    var finishPendingAfterPiano = function () {
       $('#loadState').textContent = piano.failed
         ? '\u4f7f\u7528\u5167\u5efa\u5408\u6210\u97f3\u8272'
         : '\u92fc\u7434\u53d6\u6a23 ' + piano.loaded + ' \u500b\u30fb' + audioStateText();
+      if (window.parent && window.parent !== window) {
+        try {
+          window.parent.postMessage({ type: 'hymn-karaoke-ready', book: Number(book), hymn: Number(hymnNo) }, '*');
+        } catch (e) {}
+      }
+      if (pendingRemoteSync) {
+        var pCmd = pendingRemoteSync;
+        pendingRemoteSync = null;
+        applyRemotePlayback(pCmd);
+      } else if (pendingAutoPlay) {
+        pendingAutoPlay = false;
+        startPlayback();
+      }
+    };
+
+    if (piano.allLoaded) {
+      finishPendingAfterPiano();
     } else {
       $('#loadState').textContent = '\u8f09\u5165\u92fc\u7434\u97f3\u8272\u4e2d\u2026';
-      piano.load('./').then(function () {
-        $('#loadState').textContent = piano.failed
-          ? '\u4f7f\u7528\u5167\u5efa\u5408\u6210\u97f3\u8272'
-          : '\u92fc\u7434\u53d6\u6a23 ' + piano.loaded + ' \u500b\u30fb' + audioStateText();
-      });
-    }
-
-    if (window.parent && window.parent !== window) {
-      try {
-        window.parent.postMessage({ type: 'hymn-karaoke-ready', book: Number(book), hymn: Number(hymnNo) }, '*');
-      } catch (e) {}
-    }
-
-    if (pendingRemoteSync) {
-      var pCmd = pendingRemoteSync;
-      pendingRemoteSync = null;
-      applyRemotePlayback(pCmd);
-    } else if (pendingAutoPlay) {
-      pendingAutoPlay = false;
-      startPlayback();
+      piano.load('./').then(finishPendingAfterPiano);
     }
   }
 
@@ -1367,6 +1399,7 @@
     player.melody = !player.melody;
     this.classList.toggle('on', player.melody);
     this.setAttribute('aria-pressed', String(player.melody));
+    emitHostSync(transport && transport.playing ? 'play' : 'pause', !!(transport && transport.playing), transport ? transport.time() : 0);
   });
 
 
