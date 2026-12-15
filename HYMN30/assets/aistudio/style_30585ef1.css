@@ -512,18 +512,21 @@ html[data-orient="landscape"] .head-titles {
 html[data-orient="landscape"] .title {
   -webkit-line-clamp: 1;
 }
-html[data-orient="landscape"] .workspace {
+html[data-device="phone"][data-orient="landscape"] .workspace,
+html[data-device="desktop"][data-orient="landscape"] .workspace {
   display: grid;
   grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr);
   align-items: stretch;
   gap: calc(12px * var(--vscale));
 }
-html[data-orient="landscape"] .left-pane {
+html[data-device="phone"][data-orient="landscape"] .left-pane,
+html[data-device="desktop"][data-orient="landscape"] .left-pane {
   min-height: 0;
   justify-content: flex-start;
   overflow: hidden;
 }
-html[data-orient="landscape"] .chips {
+html[data-device="phone"][data-orient="landscape"] .chips,
+html[data-device="desktop"][data-orient="landscape"] .chips {
   flex-wrap: wrap;
   overflow-y: auto;
   overflow-x: hidden;
@@ -542,14 +545,18 @@ html[data-device="phone"][data-orient="landscape"] .home-btn { width: 34px; heig
 html[data-device="phone"][data-orient="landscape"] .home-btn svg { width: 18px; height: 18px; }
 html[data-device="phone"][data-orient="landscape"] .dock-inner { padding: 8px 10px; }
 
-/* Tablet / Desktop landscape: taller piano roll inside the left pane */
-html[data-device="tablet"][data-orient="landscape"] .roll,
+/* Tablet landscape: stacked top-to-bottom (stage on top, lyrics below) with wrapped chips */
+html[data-device="tablet"][data-orient="landscape"] .roll {
+  height: calc(60px * var(--vscale));
+}
+
+/* Desktop landscape: taller piano roll inside the left pane */
 html[data-device="desktop"][data-orient="landscape"] .roll {
   height: calc(76px * var(--vscale));
 }
 
-/* Portrait Tablet / Desktop: allow wrapped verse chips & balanced spacious proportions */
-html[data-device="tablet"][data-orient="portrait"] .chips,
+/* Tablet (portrait & landscape) & Portrait Desktop: allow wrapped verse chips */
+html[data-device="tablet"] .chips,
 html[data-device="desktop"][data-orient="portrait"] .chips {
   flex-wrap: wrap;
 }

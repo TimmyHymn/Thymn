@@ -268,7 +268,7 @@
     var orient = W > H * 1.05 ? 'landscape' : 'portrait';
     var minDim = Math.min(W, H);
     var maxDim = Math.max(W, H);
-    var device = minDim < 560 ? 'phone' : ((minDim < 1024 && maxDim <= 1380) ? 'tablet' : 'desktop');
+    var device = minDim < 560 ? 'phone' : ((minDim <= 1040 && maxDim <= 1380) ? 'tablet' : 'desktop');
 
     var vscale;
     if (orient === 'landscape') {
@@ -937,8 +937,13 @@
         startKeepAliveAudio();
         unlock();
         var was = transport.playing;
-        player.seek(beat * song.spb + 0.12);
-        if (!was) { startPlayback(); }
+        var targetT = beat * song.spb + 0.12;
+        player.seek(targetT);
+        if (!was) {
+          startPlayback();
+        } else {
+          emitHostSync('seek', true, targetT);
+        }
       });
       chips.push({ el: b, beat: beat });
     }
@@ -951,7 +956,82 @@
   var params = new URLSearchParams(location.search);
   var book = (params.get('book') || '1').replace(/[^0-9]/g, '') || '1';
   var hymnNo = (params.get('hymn') || '1').replace(/[^0-9]/g, '') || '1';
+  var syncRole = params.get('syncRole') || 'off';
+  var clientMuted = params.get('syncAudio') === '0';
+  var pendingRemoteSync = null;
+  var isApplyingRemoteSync = false;
   var pad = parseInt(hymnNo, 10) >= 1000 ? hymnNo : ('000' + hymnNo).slice(-3);
+
+  function applyClientMute(mute) {
+    clientMuted = !!mute;
+    if (piano && piano.master && piano.master.gain) {
+      piano.master.gain.value = (syncRole === 'client' && clientMuted) ? 0 : 1.65;
+    }
+    if (syncRole === 'client' && clientMuted && piano) {
+      piano.stopAll();
+    }
+  }
+  applyClientMute(clientMuted);
+
+  function emitHostSync(action, playingOverride, timeOverride) {
+    if (syncRole !== 'host' || isApplyingRemoteSync) return;
+    if (!(window.parent && window.parent !== window)) return;
+    var playingVal = playingOverride != null ? !!playingOverride : !!(transport && transport.playing);
+    var timeVal = timeOverride != null ? Number(timeOverride) : (transport ? transport.time() : 0);
+    try {
+      window.parent.postMessage({
+        type: 'hymn-karaoke-sync',
+        action: action,
+        book: Number(book),
+        hymn: Number(hymnNo),
+        playing: playingVal,
+        timeSec: timeVal
+      }, '*');
+    } catch (e) {}
+  }
+
+  function applyRemotePlayback(cmd) {
+    if (!cmd) return;
+    if (typeof cmd.mute === 'boolean') {
+      applyClientMute(cmd.mute);
+    }
+    if (!ready || !player || !transport || !song) {
+      pendingRemoteSync = cmd;
+      return;
+    }
+    isApplyingRemoteSync = true;
+    try {
+      var targetTime = Math.max(0, Math.min(song.duration, Number(cmd.timeSec) || 0));
+      var curTime = transport.time();
+      if (Math.abs(curTime - targetTime) > 0.35 || (!cmd.playing && Math.abs(curTime - targetTime) > 0.08)) {
+        player.seek(targetTime);
+      }
+      if (cmd.playing) {
+        if (!transport.playing) {
+          startPlayback();
+        }
+      } else {
+        if (transport.playing) {
+          player.pause();
+        }
+      }
+    } finally {
+      isApplyingRemoteSync = false;
+    }
+  }
+
+  window.addEventListener('message', function (ev) {
+    if (ev.origin !== window.location.origin) return;
+    var d = ev.data;
+    if (!d || d.type !== 'hymn-karaoke-remote') return;
+    if (d.command === 'sync-playback') {
+      applyRemotePlayback(d);
+    } else if (d.command === 'set-role') {
+      syncRole = d.syncRole || 'off';
+      if (typeof d.mute === 'boolean') applyClientMute(d.mute);
+    }
+  });
+
   /* 純歌詞頁按鈕與回到首頁按鈕：在內嵌模式中直接通知主程式切換，獨立開啟時跳轉回主頁 */
   var lyricBtn = $('#lyricBtn');
   var homeBtn = $('#homeBtn');
@@ -1002,12 +1082,14 @@
       document.body.classList.remove('show-foot');
       if (playBtn) playBtn.classList.remove('warn');
       player.start();
+      emitHostSync('play', true, transport.time());
       return;
     }
     ensureAudioRunning().then(function () {
       if (!player || !ready) return;
       if (player.ended || transport.offset >= song.duration - 0.01) player.seek(0);
       player.start();
+      emitHostSync('play', true, transport.time());
       setTimeout(function () {
         if (transport && transport.playing && ctx.state !== 'running') {
           if (playBtn) playBtn.classList.add('warn');
@@ -1043,7 +1125,10 @@
     player = new H.Player(song, piano, transport, {
       onTick: render,
       onState: setPlaying,
-      onEnd: function () { render(song.duration); }
+      onEnd: function () {
+        render(song.duration);
+        emitHostSync('pause', false, song.duration);
+      }
     });
     window.__hymn7 = { ctx: ctx, piano: piano, song: song, transport: transport, player: player };
 
@@ -1066,7 +1151,17 @@
       });
     }
 
-    if (pendingAutoPlay) {
+    if (window.parent && window.parent !== window) {
+      try {
+        window.parent.postMessage({ type: 'hymn-karaoke-ready', book: Number(book), hymn: Number(hymnNo) }, '*');
+      } catch (e) {}
+    }
+
+    if (pendingRemoteSync) {
+      var pCmd = pendingRemoteSync;
+      pendingRemoteSync = null;
+      applyRemotePlayback(pCmd);
+    } else if (pendingAutoPlay) {
       pendingAutoPlay = false;
       startPlayback();
     }
@@ -1253,6 +1348,7 @@
     }
     if (transport.playing) {
       player.pause();
+      emitHostSync('pause', false, transport.time());
     } else {
       startKeepAliveAudio();
       startPlayback();
@@ -1260,7 +1356,10 @@
   });
 
   $('#restart').addEventListener('click', function () {
-    if (player) player.seek(0);
+    if (player) {
+      player.seek(0);
+      emitHostSync('seek', !!(transport && transport.playing), 0);
+    }
   });
 
   $('#melodyBtn').addEventListener('click', function () {
@@ -1305,7 +1404,11 @@
   function endScrub() {
     if (!scrub.active) return;
     scrub.active = false;
-    if (scrub.wasPlaying) { startPlayback(); }
+    if (scrub.wasPlaying) {
+      startPlayback();
+    } else if (transport) {
+      emitHostSync('seek', false, transport.time());
+    }
   }
   progress.addEventListener('pointerup', endScrub);
   progress.addEventListener('pointercancel', endScrub);
