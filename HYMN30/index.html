@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light only" />
     <title>召會詩歌本III</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#4f46e5">
@@ -12,14 +13,24 @@
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('service-worker.js')
-            .then(reg => console.log('Service Worker registered'))
+          const hadController = !!navigator.serviceWorker.controller;
+          let reloading = false;
+          navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (!hadController || reloading) return;
+            reloading = true;
+            window.location.reload();
+          });
+          navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' })
+            .then(reg => {
+              console.log('Service Worker registered');
+              reg.update().catch(() => {});
+            })
             .catch(err => console.log('Service Worker registration failed: ', err));
         });
       }
     </script>
-    <script type="module" crossorigin src="./assets/index-BVLef23d.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-BkoLDDqW.css">
+    <script type="module" crossorigin src="./assets/index-r49M96a9.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-B0_Q7wqK.css">
   </head>
   <body>
     <div id="root">
