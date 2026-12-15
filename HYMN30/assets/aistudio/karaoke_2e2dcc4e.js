@@ -1454,19 +1454,15 @@
     return this.anchor + (songTime - this.offset);
   };
 
-  Transport.prototype.play = function () {
+  Transport.prototype.play = function (leadSec) {
     if (this.playing) return;
     if (this.offset >= this.duration - 0.01) this.offset = 0;
-    this.anchor = this.ctx.currentTime + 0.08;
+    var lead = (typeof leadSec === 'number' && isFinite(leadSec)) ? Math.max(0.015, leadSec) : 0.08;
+    this.anchor = this.ctx.currentTime + lead;
     this.playing = true;
     if (this.ctx.state !== 'running' && this.ctx.resume) {
-      var self = this;
       try {
-        this.ctx.resume().then(function () {
-          if (self.playing) {
-            self.anchor = self.ctx.currentTime + 0.05;
-          }
-        }).catch(function () {});
+        this.ctx.resume().catch(function () {});
       } catch (e) {}
     }
   };
@@ -1477,9 +1473,12 @@
     this.playing = false;
   };
 
-  Transport.prototype.seek = function (t) {
+  Transport.prototype.seek = function (t, leadSec) {
     this.offset = Math.max(0, Math.min(this.duration, t));
-    if (this.playing) this.anchor = this.ctx.currentTime + 0.08;
+    if (this.playing) {
+      var lead = (typeof leadSec === 'number' && isFinite(leadSec)) ? Math.max(0.015, leadSec) : 0.08;
+      this.anchor = this.ctx.currentTime + lead;
+    }
   };
 
   /* -------------------------------------------------------------- player -- */
@@ -1513,11 +1512,11 @@
     }
   };
 
-  Player.prototype.start = function () {
+  Player.prototype.start = function (leadSec) {
     var self = this;
     this.ended = false;
-    this.transport.play();
-    this.idx = lowerBound(this.song.events, this.transport.time());
+    this.transport.play(leadSec);
+    this.idx = lowerBound(this.song.events, this.transport.offset);
     if (this.timer) clearInterval(this.timer);
     this.timer = setInterval(function () { self.pump(); }, 40);
     this.pump();
@@ -1533,15 +1532,15 @@
     if (this.handlers.onState) this.handlers.onState(false);
   };
 
-  Player.prototype.seek = function (t) {
+  Player.prototype.seek = function (t, leadSec) {
     var was = this.transport.playing;
     this.transport.pause();
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
     this.piano.stopAll();
-    this.transport.seek(t);
+    this.transport.seek(t, leadSec);
     this.ended = false;
     if (was) {
-      this.start();
+      this.start(leadSec);
     } else {
       if (this.handlers.onTick) this.handlers.onTick(this.transport.time());
       if (this.handlers.onState) this.handlers.onState(false);

@@ -936,13 +936,22 @@
         if (!player || !ready) return;
         startKeepAliveAudio();
         unlock();
-        var was = transport.playing;
         var targetT = beat * song.spb + 0.12;
-        player.seek(targetT);
-        if (!was) {
-          startPlayback();
+        if (waitingPlayBarrier) {
+          clearPlayBarrier();
+          player.seek(targetT);
+          startPlayback(targetT, true);
+          return;
+        }
+        if (!transport.playing) {
+          player.seek(targetT);
+          startPlayback(targetT, false);
         } else {
-          emitHostSync('seek', true, targetT);
+          var leadSec = (syncRole === 'host' && clientSyncStatus.total > 0) ? 0.22 : 0.08;
+          var playAtEpoch = Date.now() + Math.round(leadSec * 1000);
+          player.seek(targetT, leadSec);
+          emitHostSync('seek', true, targetT, playAtEpoch);
+          startHostSyncTicker();
         }
       });
       chips.push({ el: b, beat: beat });
@@ -960,7 +969,60 @@
   var clientMuted = params.get('syncAudio') === '0';
   var pendingRemoteSync = null;
   var isApplyingRemoteSync = false;
+  var clientSyncStatus = { total: 0, readyCount: 0, loadingDevices: [] };
+  var waitingPlayBarrier = null;
+  var playbackCmdSeq = 0;
+  var hostSyncTicker = null;
   var pad = parseInt(hymnNo, 10) >= 1000 ? hymnNo : ('000' + hymnNo).slice(-3);
+
+  function clearPlayBarrier() {
+    if (waitingPlayBarrier) {
+      if (waitingPlayBarrier.timer) clearTimeout(waitingPlayBarrier.timer);
+      waitingPlayBarrier = null;
+    }
+  }
+
+  function stopHostSyncTicker() {
+    if (hostSyncTicker) {
+      clearInterval(hostSyncTicker);
+      hostSyncTicker = null;
+    }
+  }
+
+  function startHostSyncTicker() {
+    stopHostSyncTicker();
+    if (syncRole !== 'host') return;
+    hostSyncTicker = setInterval(function () {
+      if (syncRole !== 'host' || !transport || !transport.playing) {
+        stopHostSyncTicker();
+        return;
+      }
+      emitHostSync('sync', true, transport.time(), Date.now());
+    }, 2500);
+  }
+
+  function showHostClientBanner() {
+    if (!ready || scoreError) return;
+    if (syncRole !== 'host') {
+      if (waitingPlayBarrier) clearPlayBarrier();
+      return;
+    }
+    var playBtn = $('#play');
+    if (waitingPlayBarrier) {
+      var namesWait = clientSyncStatus.loadingDevices.length
+        ? clientSyncStatus.loadingDevices.join('\u3001')
+        : '\u88ab\u63a7\u7aef';
+      document.body.classList.add('show-foot');
+      $('#statusText').textContent = '\u7b49\u5f85\u88ab\u63a7\u7aef\u5c31\u7dd2\u5f8c\u81ea\u52d5\u9f4a\u594f\uff08' + namesWait + '\uff09\u2026\u518d\u9ede\u4e00\u6b21\u7acb\u5373\u958b\u59cb';
+      return;
+    }
+    if (clientSyncStatus.loadingDevices.length > 0) {
+      document.body.classList.add('show-foot');
+      $('#statusText').textContent = '\u88ab\u63a7\u7aef\u6e96\u5099\u4e2d\uff1a' + clientSyncStatus.loadingDevices.join('\u3001');
+    } else if (!(playBtn && playBtn.classList.contains('warn'))) {
+      document.body.classList.remove('show-foot');
+    }
+  }
 
   function applyClientMute(mute) {
     clientMuted = !!mute;
@@ -973,13 +1035,13 @@
   }
   applyClientMute(clientMuted);
 
-  function emitHostSync(action, playingOverride, timeOverride) {
+  function emitHostSync(action, playingOverride, timeOverride, playAtEpoch) {
     if (syncRole !== 'host' || isApplyingRemoteSync) return;
     if (!(window.parent && window.parent !== window)) return;
     var playingVal = playingOverride != null ? !!playingOverride : !!(transport && transport.playing);
     var timeVal = timeOverride != null ? Number(timeOverride) : (transport ? transport.time() : 0);
     try {
-      window.parent.postMessage({
+      var msg = {
         type: 'hymn-karaoke-sync',
         action: action,
         book: Number(book),
@@ -987,7 +1049,11 @@
         playing: playingVal,
         timeSec: timeVal,
         melody: player ? !!player.melody : true
-      }, '*');
+      };
+      if (typeof playAtEpoch === 'number' && isFinite(playAtEpoch)) {
+        msg.playAtEpoch = playAtEpoch;
+      }
+      window.parent.postMessage(msg, '*');
     } catch (e) {}
   }
 
@@ -1013,6 +1079,35 @@
       }
       return;
     }
+
+    var myCmdSeq = ++playbackCmdSeq;
+
+    function computeTargetAndLead() {
+      var nowMs = Date.now();
+      var baseTime = Number(cmd.timeSec) || 0;
+      var target = baseTime;
+      var lead = 0.04;
+      if (cmd.playing) {
+        if (typeof cmd.localPlayAtEpoch === 'number' && isFinite(cmd.localPlayAtEpoch)) {
+          var remainingMs = cmd.localPlayAtEpoch - nowMs;
+          if (remainingMs > 25) {
+            lead = Math.min(1.5, remainingMs / 1000);
+            target = baseTime;
+          } else {
+            var lateSec = Math.max(0, -remainingMs / 1000);
+            lead = 0.04;
+            target = baseTime + (lateSec < 8 ? lateSec : 0) + lead;
+          }
+        } else {
+          var extraWait = cmd._receivedAt ? Math.max(0, (nowMs - cmd._receivedAt) / 1000) : 0;
+          lead = 0.04;
+          target = baseTime + (extraWait < 8 ? extraWait : 0) + lead;
+        }
+      }
+      target = Math.max(0, Math.min(song.duration, target));
+      return { targetTime: target, leadSec: lead };
+    }
+
     isApplyingRemoteSync = true;
     try {
       if (typeof cmd.melody === 'boolean') {
@@ -1023,21 +1118,48 @@
           mBtn.setAttribute('aria-pressed', String(player.melody));
         }
       }
-      var extraWait = cmd.playing && cmd._receivedAt ? Math.max(0, (Date.now() - cmd._receivedAt) / 1000) : 0;
-      var rawTarget = (Number(cmd.timeSec) || 0) + (extraWait < 8 ? extraWait : 0);
-      var targetTime = Math.max(0, Math.min(song.duration, rawTarget));
-      var curTime = transport.time();
-      if (Math.abs(curTime - targetTime) > 0.35 || (!cmd.playing && Math.abs(curTime - targetTime) > 0.08)) {
-        player.seek(targetTime);
-      }
-      if (cmd.playing) {
-        if (!transport.playing) {
-          startPlayback();
-        }
-      } else {
+
+      if (!cmd.playing) {
+        stopHostSyncTicker();
         if (transport.playing) {
           player.pause();
         }
+        var pausedTarget = Math.max(0, Math.min(song.duration, Number(cmd.timeSec) || 0));
+        if (Math.abs(transport.time() - pausedTarget) > 0.06) {
+          player.seek(pausedTarget);
+        }
+        return;
+      }
+
+      startKeepAliveAudio();
+      var initialPlan = computeTargetAndLead();
+      if (ctx.state === 'running') {
+        if (!transport.playing) {
+          if (Math.abs(transport.time() - initialPlan.targetTime) > 0.015) {
+            player.seek(initialPlan.targetTime);
+          }
+          player.start(initialPlan.leadSec);
+        } else if (Math.abs((transport.time() + initialPlan.leadSec) - initialPlan.targetTime) > 0.065) {
+          player.seek(initialPlan.targetTime, initialPlan.leadSec);
+        }
+      } else {
+        ensureAudioRunning().then(function () {
+          if (!player || !ready || myCmdSeq !== playbackCmdSeq) return;
+          isApplyingRemoteSync = true;
+          try {
+            var livePlan = computeTargetAndLead();
+            if (!transport.playing) {
+              if (Math.abs(transport.time() - livePlan.targetTime) > 0.015) {
+                player.seek(livePlan.targetTime);
+              }
+              player.start(livePlan.leadSec);
+            } else if (Math.abs((transport.time() + livePlan.leadSec) - livePlan.targetTime) > 0.065) {
+              player.seek(livePlan.targetTime, livePlan.leadSec);
+            }
+          } finally {
+            isApplyingRemoteSync = false;
+          }
+        });
       }
     } finally {
       isApplyingRemoteSync = false;
@@ -1052,7 +1174,28 @@
       applyRemotePlayback(d);
     } else if (d.command === 'set-role') {
       syncRole = d.syncRole || 'off';
+      if (syncRole !== 'host') {
+        clearPlayBarrier();
+        stopHostSyncTicker();
+      }
       if (typeof d.mute === 'boolean') applyClientMute(d.mute);
+      showHostClientBanner();
+    } else if (d.command === 'client-status') {
+      clientSyncStatus = {
+        total: Number(d.total) || 0,
+        readyCount: Number(d.readyCount) || 0,
+        loadingDevices: Array.isArray(d.loadingDevices) ? d.loadingDevices : []
+      };
+      if (waitingPlayBarrier && clientSyncStatus.loadingDevices.length === 0) {
+        var bt = waitingPlayBarrier.targetT;
+        clearPlayBarrier();
+        showHostClientBanner();
+        if (player && ready && transport && !transport.playing) {
+          startPlayback(bt, true);
+        }
+        return;
+      }
+      showHostClientBanner();
     }
   });
 
@@ -1062,6 +1205,8 @@
   if (lyricBtn) {
     lyricBtn.href = '../../index.html?book=' + book + '&hymn=' + hymnNo;
     lyricBtn.addEventListener('click', function (e) {
+      clearPlayBarrier();
+      stopHostSyncTicker();
       if (window.parent && window.parent !== window) {
         e.preventDefault();
         if (player && transport && transport.playing) player.pause();
@@ -1074,6 +1219,8 @@
   if (homeBtn) {
     homeBtn.href = '../../';
     homeBtn.addEventListener('click', function (e) {
+      clearPlayBarrier();
+      stopHostSyncTicker();
       if (window.parent && window.parent !== window) {
         e.preventDefault();
         if (player && transport && transport.playing) player.pause();
@@ -1097,41 +1244,80 @@
   }
   applyAccBtn();
 
-  function startPlayback() {
+  function startPlayback(overrideTargetT, forceImmediate) {
     if (!player || !ready) return;
     startKeepAliveAudio();
+    var mySeq = ++playbackCmdSeq;
     if (!piano.allLoaded) {
       document.body.classList.add('show-foot');
       $('#statusText').textContent = '\u8f09\u5165\u92fc\u7434\u97f3\u8272\u4e2d\u2026';
       piano.load('./').then(function () {
-        if (!player || !ready) return;
+        if (!player || !ready || mySeq !== playbackCmdSeq) return;
         if (!scoreError) document.body.classList.remove('show-foot');
-        if (!transport.playing) startPlayback();
+        if (!transport.playing) startPlayback(overrideTargetT, forceImmediate);
       });
       return;
     }
-    if (player.ended || transport.offset >= song.duration - 0.01) player.seek(0);
-    var playBtn = $('#play');
-    if (ctx.state === 'running') {
+
+    if (syncRole === 'host' && !isApplyingRemoteSync && !forceImmediate && clientSyncStatus.total > 0 && clientSyncStatus.loadingDevices.length > 0) {
+      if (waitingPlayBarrier) {
+        clearPlayBarrier();
+      } else {
+        var barrierTarget = (typeof overrideTargetT === 'number' && isFinite(overrideTargetT)) ? overrideTargetT : null;
+        waitingPlayBarrier = {
+          targetT: barrierTarget,
+          timer: setTimeout(function () {
+            if (!waitingPlayBarrier) return;
+            var bt = waitingPlayBarrier.targetT;
+            clearPlayBarrier();
+            showHostClientBanner();
+            if (player && ready && transport && !transport.playing) {
+              startPlayback(bt, true);
+            }
+          }, 3000)
+        };
+        showHostClientBanner();
+        return;
+      }
+    }
+
+    var beginNow = function () {
+      if (!player || !ready || mySeq !== playbackCmdSeq) return;
+      if (typeof overrideTargetT === 'number' && isFinite(overrideTargetT)) {
+        player.seek(overrideTargetT);
+      } else if (player.ended || transport.offset >= song.duration - 0.01) {
+        player.seek(0);
+      }
+      var playBtn = $('#play');
+      var leadSec = (syncRole === 'host' && !isApplyingRemoteSync && clientSyncStatus.total > 0) ? 0.28 : 0.08;
+      var playAtEpoch = Date.now() + Math.round(leadSec * 1000);
+      var startT = transport.time();
       document.body.classList.remove('show-foot');
       if (playBtn) playBtn.classList.remove('warn');
-      player.start();
-      emitHostSync('play', true, transport.time());
+      player.start(leadSec);
+      if (syncRole === 'host' && !isApplyingRemoteSync) {
+        emitHostSync('play', true, startT, playAtEpoch);
+        startHostSyncTicker();
+        showHostClientBanner();
+      }
+    };
+
+    if (ctx.state === 'running') {
+      beginNow();
       return;
     }
     ensureAudioRunning().then(function () {
-      if (!player || !ready) return;
-      if (player.ended || transport.offset >= song.duration - 0.01) player.seek(0);
-      player.start();
-      emitHostSync('play', true, transport.time());
+      if (!player || !ready || mySeq !== playbackCmdSeq) return;
+      beginNow();
       setTimeout(function () {
+        var playBtn = $('#play');
         if (transport && transport.playing && ctx.state !== 'running') {
           if (playBtn) playBtn.classList.add('warn');
           document.body.classList.add('show-foot');
           $('#statusText').textContent = '\u8acb\u518d\u9ede\u64ca\u4e00\u6b21\u756b\u9762\u6216\u64ad\u653e\u9215\u4ee5\u555f\u52d5\u8072\u97f3';
         } else {
           if (playBtn) playBtn.classList.remove('warn');
-          if (!scoreError) document.body.classList.remove('show-foot');
+          if (!scoreError) showHostClientBanner();
         }
       }, 450);
     });
@@ -1161,6 +1347,7 @@
       onState: setPlaying,
       onEnd: function () {
         render(song.duration);
+        stopHostSyncTicker();
         emitHostSync('pause', false, song.duration);
       }
     });
@@ -1189,6 +1376,7 @@
         pendingAutoPlay = false;
         startPlayback();
       }
+      showHostClientBanner();
     };
 
     if (piano.allLoaded) {
@@ -1378,7 +1566,16 @@
       }
       return;
     }
+    if (waitingPlayBarrier) {
+      var bt = waitingPlayBarrier.targetT;
+      clearPlayBarrier();
+      startKeepAliveAudio();
+      startPlayback(bt, true);
+      return;
+    }
     if (transport.playing) {
+      playbackCmdSeq++;
+      stopHostSyncTicker();
       player.pause();
       emitHostSync('pause', false, transport.time());
     } else {
@@ -1388,9 +1585,20 @@
   });
 
   $('#restart').addEventListener('click', function () {
+    clearPlayBarrier();
+    showHostClientBanner();
     if (player) {
-      player.seek(0);
-      emitHostSync('seek', !!(transport && transport.playing), 0);
+      var was = !!(transport && transport.playing);
+      if (was && syncRole === 'host' && clientSyncStatus.total > 0) {
+        var leadSec = 0.22;
+        var playAtEpoch = Date.now() + Math.round(leadSec * 1000);
+        player.seek(0, leadSec);
+        emitHostSync('seek', true, 0, playAtEpoch);
+        startHostSyncTicker();
+      } else {
+        player.seek(0);
+        emitHostSync('seek', was, 0);
+      }
     }
   });
 
@@ -1399,7 +1607,12 @@
     player.melody = !player.melody;
     this.classList.toggle('on', player.melody);
     this.setAttribute('aria-pressed', String(player.melody));
-    emitHostSync(transport && transport.playing ? 'play' : 'pause', !!(transport && transport.playing), transport ? transport.time() : 0);
+    emitHostSync(
+      transport && transport.playing ? 'play' : 'pause',
+      !!(transport && transport.playing),
+      transport ? transport.time() : 0,
+      transport && transport.playing ? Date.now() : undefined
+    );
   });
 
 
@@ -1418,12 +1631,16 @@
 
   progress.addEventListener('pointerdown', function (e) {
     if (!player || !ready) return;
+    clearPlayBarrier();
     scrub.active = true;
     scrub.wasPlaying = transport.playing;
     if (progress.setPointerCapture) {
       try { progress.setPointerCapture(e.pointerId); } catch (err) {}
     }
-    if (transport.playing) player.pause();
+    if (transport.playing) {
+      stopHostSyncTicker();
+      player.pause();
+    }
     seekToClientX(e.clientX);
     e.preventDefault();
   });
@@ -1438,7 +1655,7 @@
     if (!scrub.active) return;
     scrub.active = false;
     if (scrub.wasPlaying) {
-      startPlayback();
+      startPlayback(transport ? transport.time() : 0, true);
     } else if (transport) {
       emitHostSync('seek', false, transport.time());
     }
