@@ -4,7 +4,6 @@ const ASSETS_TO_CACHE = [
   'https://timmyhymn.github.io/Thymn/HYMN30/',
   'https://timmyhymn.github.io/Thymn/HYMN30/index.html',
   'https://timmyhymn.github.io/Thymn/HYMN30/manifest.json',
-  'https://timmyhymn.github.io/Thymn/HYMN30/config.js',
   'https://timmyhymn.github.io/Thymn/HYMN30/assets/index-798aNgE6.js',
   'https://timmyhymn.github.io/Thymn/HYMN30/assets/index-BtE9ILPN.css',
   'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/index_bc2d7201.html',
