@@ -1,11 +1,12 @@
-const CACHE_NAME = 'hymn-book-v29';
+const CACHE_NAME = 'hymn-book-v35';
 const HYMN_SONG_URL = 'https://timmyhymn.github.io/Thymn/hymnSong.js';
 const ASSETS_TO_CACHE = [
-  './',
+  'https://timmyhymn.github.io/Thymn/HYMN30/',
   'https://timmyhymn.github.io/Thymn/HYMN30/index.html',
   'https://timmyhymn.github.io/Thymn/HYMN30/manifest.json',
-  'https://timmyhymn.github.io/Thymn/HYMN30/assets/index-BEwYgx4f.js',
-  'https://timmyhymn.github.io/Thymn/HYMN30/assets/index-BZ18cTGy.css',
+  'https://timmyhymn.github.io/Thymn/HYMN30/config.js',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/index-798aNgE6.js',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/index-BtE9ILPN.css',
   'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/index_bc2d7201.html',
   'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/style_30585ef1.css',
   'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/app_6d927625.js',
@@ -37,7 +38,14 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
       return Promise.allSettled(
-        ASSETS_TO_CACHE.map((url) => cache.add(url).catch(() => null))
+        ASSETS_TO_CACHE.map((url) => {
+          if (url === HYMN_SONG_URL) {
+            return fetch(new Request(url, { cache: 'no-store', mode: 'cors' }))
+              .then((res) => (res && res.ok ? cache.put(HYMN_SONG_URL, res) : null))
+              .catch(() => null);
+          }
+          return cache.add(url).catch(() => null);
+        })
       );
     })
   );
@@ -63,7 +71,20 @@ self.addEventListener('activate', (event) => {
 // Fetch event - Cache-first for installed hymnSong.js (unless ?refresh=), Network-first for everything else
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  if (event.request.cache === 'only-if-cached' && event.request.mode !== 'same-origin') return;
+
   const reqUrl = new URL(event.request.url);
+  // Skip Vite dev server internal requests so HMR/module loading is never intercepted
+  if (
+    reqUrl.origin === self.location.origin &&
+    (reqUrl.pathname.includes('/@vite/') ||
+      reqUrl.pathname.includes('/@react-refresh') ||
+      reqUrl.pathname.includes('/src/') ||
+      reqUrl.pathname.includes('/node_modules/'))
+  ) {
+    return;
+  }
+
   const cleanUrl = event.request.url.split('?')[0];
 
   if (cleanUrl === HYMN_SONG_URL) {
@@ -71,32 +92,40 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       (forceRefresh
         ? Promise.resolve(null)
-        : caches.match(HYMN_SONG_URL)
+        : caches.open(CACHE_NAME).then((cache) => cache.match(HYMN_SONG_URL))
+            .then((hit) => hit || caches.match(HYMN_SONG_URL))
       ).then((cached) => {
         if (cached) return cached;
-        return fetch(event.request, forceRefresh ? { cache: 'no-store' } : undefined)
-          .then((response) => {
+        const netReq = forceRefresh
+          ? new Request(event.request.url, { cache: 'no-store', mode: 'cors' })
+          : event.request;
+        return fetch(netReq)
+          .then(async (response) => {
             if (response && response.ok) {
               const resClone = response.clone();
-              caches.open(CACHE_NAME).then((cache) => {
-                cache.put(HYMN_SONG_URL, resClone);
-              });
+              const cache = await caches.open(CACHE_NAME);
+              await cache.put(HYMN_SONG_URL, resClone);
             }
             return response;
           })
-          .catch(() => caches.match(HYMN_SONG_URL));
+          .catch(async () => {
+            const fallback = await caches.match(HYMN_SONG_URL);
+            return fallback || Response.error();
+          });
       })
     );
     return;
   }
 
   const isExternalAsset = ASSETS_TO_CACHE.some(asset => asset.startsWith('http') && event.request.url.includes(asset));
-  const isLocalAsset = event.request.url.includes(self.location.origin);
+  const isLocalAsset = reqUrl.origin === self.location.origin;
 
   if (!isLocalAsset && !isExternalAsset) return;
 
+  const fetchInit = isLocalAsset && event.request.mode !== 'navigate' ? { cache: 'no-cache' } : undefined;
+
   event.respondWith(
-    fetch(event.request, isLocalAsset ? { cache: 'no-cache' } : undefined)
+    fetch(event.request, fetchInit)
       .then((response) => {
         if (response && response.ok) {
           const resClone = response.clone();
@@ -106,6 +135,9 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(event.request, { ignoreSearch: true }).then((res) => res))
+      .catch(async () => {
+        const cached = await caches.match(event.request, { ignoreSearch: true });
+        return cached || Response.error();
+      })
   );
 });
