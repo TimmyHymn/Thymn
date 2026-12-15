@@ -11,8 +11,31 @@
     return m + ':' + (s < 10 ? '0' : '') + s;
   }
 
+  var params = new URLSearchParams(location.search);
+  var book = (params.get('book') || '1').replace(/[^0-9]/g, '') || '1';
+  var hymnNo = (params.get('hymn') || '1').replace(/[^0-9]/g, '') || '1';
+  var syncRole = params.get('syncRole') || 'off';
+  var clientMuted = params.get('syncAudio') === '0';
+  try {
+    var initSavedRaw = localStorage.getItem('app_settings');
+    if (initSavedRaw) {
+      var initSaved = JSON.parse(initSavedRaw);
+      if (!params.has('syncRole') && typeof initSaved.syncRole === 'string') {
+        syncRole = initSaved.syncRole || 'off';
+      }
+      if (!params.has('syncAudio') && initSaved.syncClientAudio === false) {
+        clientMuted = true;
+      } else if (initSaved.syncRole === 'client' && initSaved.syncClientAudio === false) {
+        clientMuted = true;
+      }
+    }
+  } catch (e) {}
+
   var ctx = new (window.AudioContext || window.webkitAudioContext)();
   var piano = new H.Piano(ctx);
+  if (piano && piano.setMuted) {
+    piano.setMuted(syncRole !== 'host' && !!clientMuted);
+  }
   var song = null;
   var transport = null;
   var player = null;
@@ -255,6 +278,15 @@
         if (!hasUrlBpm && typeof parsed.useBpmFont === 'boolean') {
           bpmOn = parsed.useBpmFont;
         }
+        if (preferStorage) {
+          if (typeof parsed.syncRole === 'string') {
+            syncRole = parsed.syncRole || 'off';
+          }
+          if (typeof applyClientMute === 'function') {
+            applyClientMute(parsed.syncClientAudio === false);
+            if (typeof showHostClientBanner === 'function') showHostClientBanner();
+          }
+        }
       }
     } catch (e) {}
 
@@ -333,6 +365,11 @@
   function setPlaying(on) {
     $('#playIcon').textContent = on ? '\u275a\u275a' : '\u25b6';
     $('#play').setAttribute('aria-label', on ? '\u66ab\u505c' : '\u64ad\u653e');
+    if (typeof isClientMuted === 'function' && isClientMuted()) {
+      stopKeepAliveAudio();
+      if (typeof showHostClientBanner === 'function') showHostClientBanner();
+      return;
+    }
     if (on) {
       startKeepAliveAudio();
       $('#statusText').textContent = '\u92fc\u7434\u5373\u6642\u6f14\u594f\u4e2d\u30fb' + audioStateText();
@@ -982,11 +1019,6 @@
 
   /* ?book=B&hymn=N: 以 B 本 N 首讀取歌譜（hymn_B_CCC.json，B=book, CCC=code）；
      舊格式 ?hymn=N（大本）仍相容。預設 大本 1 */
-  var params = new URLSearchParams(location.search);
-  var book = (params.get('book') || '1').replace(/[^0-9]/g, '') || '1';
-  var hymnNo = (params.get('hymn') || '1').replace(/[^0-9]/g, '') || '1';
-  var syncRole = params.get('syncRole') || 'off';
-  var clientMuted = params.get('syncAudio') === '0';
   var pendingRemoteSync = null;
   var isApplyingRemoteSync = false;
   var clientSyncStatus = { total: 0, readyCount: 0, loadingDevices: [] };
@@ -1025,7 +1057,11 @@
     if (!ready || scoreError) return;
     if (syncRole !== 'host') {
       if (waitingPlayBarrier) clearPlayBarrier();
-      if (syncRole === 'client' && !clientMuted && transport && transport.playing && ctx.state !== 'running') {
+      if (isClientMuted()) {
+        document.body.classList.add('show-foot');
+        $('#statusText').textContent = '\u540c\u6b65\u975c\u97f3\u4e2d\uff08\u50c5\u986f\u793a\u7c21\u8b5c\u6b4c\u8a5e\uff09';
+        $('#loadState').textContent = '\u5df2\u975c\u97f3';
+      } else if (syncRole === 'client' && !clientMuted && transport && transport.playing && ctx.state !== 'running') {
         document.body.classList.add('show-foot');
         $('#statusText').textContent = '\u8acb\u9ede\u4e00\u4e0b\u756b\u9762\u958b\u555f\u4f34\u594f\u8072\u97f3\uff08\u756b\u9762\u5df2\u8207\u4e3b\u63a7\u540c\u6b65\uff09';
       } else if (!scoreError) {
@@ -1051,7 +1087,7 @@
   }
 
   function isClientMuted() {
-    return syncRole === 'client' && !!clientMuted;
+    return syncRole !== 'host' && !!clientMuted;
   }
 
   function applyClientMute(mute) {
@@ -1216,6 +1252,7 @@
     var d = ev.data;
     if (!d || d.type !== 'hymn-karaoke-remote') return;
     if (d.command === 'sync-playback') {
+      if (syncRole === 'off') syncRole = 'client';
       applyRemotePlayback(d);
     } else if (d.command === 'unlock-audio') {
       if (!isClientMuted()) {

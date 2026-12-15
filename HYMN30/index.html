@@ -12,24 +12,55 @@
     <link rel="apple-touch-icon" href="https://timmyhymn.github.io/Thymn/TimmyS192.png">
     <script>
       if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-          const hadController = !!navigator.serviceWorker.controller;
-          let reloading = false;
-          navigator.serviceWorker.addEventListener('controllerchange', () => {
-            if (!hadController || reloading) return;
-            reloading = true;
-            window.location.reload();
+        (function () {
+          const host = window.location.hostname;
+          const isDevPreview =
+            host === 'localhost' ||
+            host === '127.0.0.1' ||
+            host.endsWith('.run.app') ||
+            host.includes('webcontainer');
+
+          if (isDevPreview) {
+            const hadController = !!navigator.serviceWorker.controller;
+            Promise.all([
+              navigator.serviceWorker.getRegistrations()
+                .then(regs => Promise.all(regs.map(reg => reg.unregister().catch(() => false))))
+                .catch(() => []),
+              ('caches' in window
+                ? caches.keys()
+                    .then(keys => Promise.all(keys.map(k => caches.delete(k).catch(() => false))))
+                    .catch(() => [])
+                : Promise.resolve())
+            ]).then(() => {
+              if (hadController && !sessionStorage.getItem('sw_dev_cleaned')) {
+                sessionStorage.setItem('sw_dev_cleaned', '1');
+                window.location.reload();
+              } else {
+                sessionStorage.removeItem('sw_dev_cleaned');
+              }
+            });
+            return;
+          }
+
+          window.addEventListener('load', () => {
+            const hadController = !!navigator.serviceWorker.controller;
+            let reloading = false;
+            navigator.serviceWorker.addEventListener('controllerchange', () => {
+              if (!hadController || reloading) return;
+              reloading = true;
+              window.location.reload();
+            });
+            navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' })
+              .then(reg => {
+                console.log('Service Worker registered');
+                reg.update().catch(() => {});
+              })
+              .catch(err => console.log('Service Worker registration failed: ', err));
           });
-          navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' })
-            .then(reg => {
-              console.log('Service Worker registered');
-              reg.update().catch(() => {});
-            })
-            .catch(err => console.log('Service Worker registration failed: ', err));
-        });
+        })();
       }
     </script>
-    <script type="module" crossorigin src="./assets/index-AbsDOirk.js"></script>
+    <script type="module" crossorigin src="./assets/index-jhmLPbBB.js"></script>
     <link rel="stylesheet" crossorigin href="./assets/index-mRwKbzmJ.css">
   </head>
   <body>

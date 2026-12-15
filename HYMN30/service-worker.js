@@ -1,4 +1,9 @@
-const CACHE_NAME = 'hymn-book-v37';
+const CACHE_NAME = 'hymn-book-v40';
+const IS_DEV_HOST =
+  self.location.hostname === 'localhost' ||
+  self.location.hostname === '127.0.0.1' ||
+  self.location.hostname.endsWith('.run.app') ||
+  self.location.hostname.includes('webcontainer');
 const HYMN_SONG_URL = 'https://timmyhymn.github.io/Thymn/hymnSong.js';
 const ASSETS_TO_CACHE = [
   'https://timmyhymn.github.io/Thymn/HYMN30/',
@@ -34,6 +39,10 @@ const ASSETS_TO_CACHE = [
 
 // Install event - install assets including remote hymnSong.js on user device for offline use
 self.addEventListener('install', (event) => {
+  if (IS_DEV_HOST) {
+    self.skipWaiting();
+    return;
+  }
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
       return Promise.allSettled(
@@ -69,6 +78,7 @@ self.addEventListener('activate', (event) => {
 
 // Fetch event - Cache-first for installed hymnSong.js (unless ?refresh=), Network-first for everything else
 self.addEventListener('fetch', (event) => {
+  if (IS_DEV_HOST) return;
   if (event.request.method !== 'GET') return;
   if (event.request.cache === 'only-if-cached' && event.request.mode !== 'same-origin') return;
 
@@ -121,7 +131,7 @@ self.addEventListener('fetch', (event) => {
 
   if (!isLocalAsset && !isExternalAsset) return;
 
-  const fetchInit = isLocalAsset && event.request.mode !== 'navigate' ? { cache: 'no-cache' } : undefined;
+  const fetchInit = isLocalAsset ? { cache: 'no-store' } : undefined;
 
   event.respondWith(
     fetch(event.request, fetchInit)
