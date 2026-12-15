@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hymn-book-v28';
+const CACHE_NAME = 'hymn-book-v29';
 const HYMN_SONG_URL = 'https://timmyhymn.github.io/Thymn/hymnSong.js';
 const ASSETS_TO_CACHE = [
   './',
