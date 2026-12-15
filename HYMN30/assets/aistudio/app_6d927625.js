@@ -126,22 +126,34 @@
     if (ctx.state !== 'running' && ctx.resume) {
       try {
         var p = ctx.resume();
-        if (p && p.catch) p.catch(function () {});
+        if (p && typeof p.then === 'function') {
+          p.then(function () {
+            if (ctx.state === 'running') {
+              if (player && player.realignAfterAudioResume) player.realignAfterAudioResume();
+              if (typeof showHostClientBanner === 'function') showHostClientBanner();
+            }
+          }).catch(function () {});
+        }
         warmWebAudio();
         return p;
       } catch (e) {}
     }
     warmWebAudio();
+    if (ctx.state === 'running' && player && player.realignAfterAudioResume) {
+      player.realignAfterAudioResume();
+      if (typeof showHostClientBanner === 'function') showHostClientBanner();
+    }
     return Promise.resolve();
   }
-  function ensureAudioRunning() {
+  function ensureAudioRunning(maxWaitMs) {
     setPlaybackAudioSession();
     if (ctx.state === 'running') return Promise.resolve(true);
     var p = unlock();
+    var waitMs = (typeof maxWaitMs === 'number' && maxWaitMs > 0) ? maxWaitMs : 220;
     return Promise.race([
       Promise.resolve(p).then(function () { return ctx.state === 'running'; }),
       new Promise(function (resolve) {
-        setTimeout(function () { resolve(ctx.state === 'running'); }, 220);
+        setTimeout(function () { resolve(ctx.state === 'running'); }, waitMs);
       })
     ]);
   }
@@ -169,6 +181,10 @@
   function refreshAudioLine() {
     if (!ready) return;
     $('#loadState').textContent = '\u92fc\u7434\u53d6\u6a23 ' + piano.loaded + ' \u500b\u30fb' + audioStateText();
+    if (ctx.state === 'running') {
+      if (player && player.realignAfterAudioResume) player.realignAfterAudioResume();
+      if (typeof showHostClientBanner === 'function') showHostClientBanner();
+    }
   }
   if (ctx.addEventListener) ctx.addEventListener('statechange', refreshAudioLine);
   else ctx.onstatechange = refreshAudioLine;
@@ -1005,6 +1021,12 @@
     if (!ready || scoreError) return;
     if (syncRole !== 'host') {
       if (waitingPlayBarrier) clearPlayBarrier();
+      if (syncRole === 'client' && !clientMuted && transport && transport.playing && ctx.state !== 'running') {
+        document.body.classList.add('show-foot');
+        $('#statusText').textContent = '\u8acb\u9ede\u4e00\u4e0b\u756b\u9762\u958b\u555f\u4f34\u594f\u8072\u97f3\uff08\u756b\u9762\u5df2\u8207\u4e3b\u63a7\u540c\u6b65\uff09';
+      } else if (!scoreError) {
+        document.body.classList.remove('show-foot');
+      }
       return;
     }
     var playBtn = $('#play');
@@ -1096,16 +1118,38 @@
           } else {
             var lateSec = Math.max(0, -remainingMs / 1000);
             lead = 0.04;
-            target = baseTime + (lateSec < 8 ? lateSec : 0) + lead;
+            target = baseTime + lateSec + lead;
           }
         } else {
           var extraWait = cmd._receivedAt ? Math.max(0, (nowMs - cmd._receivedAt) / 1000) : 0;
           lead = 0.04;
-          target = baseTime + (extraWait < 8 ? extraWait : 0) + lead;
+          target = baseTime + extraWait + lead;
         }
       }
       target = Math.max(0, Math.min(song.duration, target));
       return { targetTime: target, leadSec: lead };
+    }
+
+    function applyPlayingPlan(plan) {
+      if (!transport.playing) {
+        if (Math.abs(transport.time() - plan.targetTime) > 0.015) {
+          player.seek(plan.targetTime);
+        }
+        player.start(plan.leadSec);
+      } else {
+        var predictedAtLead = transport.time() + plan.leadSec;
+        var drift = plan.targetTime - predictedAtLead;
+        if (cmd.action === 'seek') {
+          if (Math.abs(drift) > 0.05) {
+            player.seek(plan.targetTime, plan.leadSec);
+          }
+        } else if (Math.abs(drift) > 0.25) {
+          player.seek(plan.targetTime, plan.leadSec);
+        } else if (Math.abs(drift) > 0.045 && player.nudge) {
+          player.nudge(drift);
+        }
+      }
+      showHostClientBanner();
     }
 
     isApplyingRemoteSync = true;
@@ -1128,34 +1172,19 @@
         if (Math.abs(transport.time() - pausedTarget) > 0.06) {
           player.seek(pausedTarget);
         }
+        showHostClientBanner();
         return;
       }
 
       startKeepAliveAudio();
-      var initialPlan = computeTargetAndLead();
       if (ctx.state === 'running') {
-        if (!transport.playing) {
-          if (Math.abs(transport.time() - initialPlan.targetTime) > 0.015) {
-            player.seek(initialPlan.targetTime);
-          }
-          player.start(initialPlan.leadSec);
-        } else if (Math.abs((transport.time() + initialPlan.leadSec) - initialPlan.targetTime) > 0.065) {
-          player.seek(initialPlan.targetTime, initialPlan.leadSec);
-        }
+        applyPlayingPlan(computeTargetAndLead());
       } else {
-        ensureAudioRunning().then(function () {
+        ensureAudioRunning(80).then(function () {
           if (!player || !ready || myCmdSeq !== playbackCmdSeq) return;
           isApplyingRemoteSync = true;
           try {
-            var livePlan = computeTargetAndLead();
-            if (!transport.playing) {
-              if (Math.abs(transport.time() - livePlan.targetTime) > 0.015) {
-                player.seek(livePlan.targetTime);
-              }
-              player.start(livePlan.leadSec);
-            } else if (Math.abs((transport.time() + livePlan.leadSec) - livePlan.targetTime) > 0.065) {
-              player.seek(livePlan.targetTime, livePlan.leadSec);
-            }
+            applyPlayingPlan(computeTargetAndLead());
           } finally {
             isApplyingRemoteSync = false;
           }
@@ -1172,6 +1201,9 @@
     if (!d || d.type !== 'hymn-karaoke-remote') return;
     if (d.command === 'sync-playback') {
       applyRemotePlayback(d);
+    } else if (d.command === 'unlock-audio') {
+      startKeepAliveAudio();
+      unlock();
     } else if (d.command === 'set-role') {
       syncRole = d.syncRole || 'off';
       if (syncRole !== 'host') {
@@ -1289,7 +1321,7 @@
         player.seek(0);
       }
       var playBtn = $('#play');
-      var leadSec = (syncRole === 'host' && !isApplyingRemoteSync && clientSyncStatus.total > 0) ? 0.28 : 0.08;
+      var leadSec = (syncRole === 'host' && !isApplyingRemoteSync && clientSyncStatus.total > 0) ? 0.38 : 0.08;
       var playAtEpoch = Date.now() + Math.round(leadSec * 1000);
       var startT = transport.time();
       document.body.classList.remove('show-foot');

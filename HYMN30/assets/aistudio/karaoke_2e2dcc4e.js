@@ -1436,16 +1436,26 @@
 
   /* ----------------------------------------------------------- transport -- */
 
+  function wallNowMs() {
+    return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  }
+
   function Transport(ctx, duration) {
     this.ctx = ctx;
     this.duration = duration;
     this.offset = 0;
     this.playing = false;
     this.anchor = 0;
+    this.wallAnchorMs = 0;
+    this.usingWallClock = false;
   }
 
   Transport.prototype.time = function () {
     if (!this.playing) return this.offset;
+    if (this.usingWallClock) {
+      var dtWall = (wallNowMs() - this.wallAnchorMs) / 1000;
+      return Math.max(this.offset, Math.min(this.duration, this.offset + dtWall));
+    }
     var dt = this.ctx.currentTime - this.anchor;
     return Math.max(this.offset, Math.min(this.duration, this.offset + dt));
   };
@@ -1454,11 +1464,33 @@
     return this.anchor + (songTime - this.offset);
   };
 
+  Transport.prototype.syncToAudioCtx = function () {
+    if (!this.playing || !this.usingWallClock) return false;
+    if (this.ctx.state !== 'running') return false;
+    var cur = this.time();
+    this.offset = cur;
+    this.anchor = this.ctx.currentTime;
+    this.wallAnchorMs = wallNowMs();
+    this.usingWallClock = false;
+    return true;
+  };
+
+  Transport.prototype.nudge = function (deltaSec) {
+    if (!this.playing || !isFinite(deltaSec) || Math.abs(deltaSec) < 0.001) return;
+    var cur = this.time();
+    var target = Math.max(0, Math.min(this.duration, cur + deltaSec));
+    this.offset = target;
+    this.anchor = this.ctx.currentTime;
+    this.wallAnchorMs = wallNowMs();
+  };
+
   Transport.prototype.play = function (leadSec) {
     if (this.playing) return;
     if (this.offset >= this.duration - 0.01) this.offset = 0;
     var lead = (typeof leadSec === 'number' && isFinite(leadSec)) ? Math.max(0.015, leadSec) : 0.08;
     this.anchor = this.ctx.currentTime + lead;
+    this.wallAnchorMs = wallNowMs() + lead * 1000;
+    this.usingWallClock = (this.ctx.state !== 'running');
     this.playing = true;
     if (this.ctx.state !== 'running' && this.ctx.resume) {
       try {
@@ -1471,6 +1503,7 @@
     if (!this.playing) return;
     this.offset = this.time();
     this.playing = false;
+    this.usingWallClock = false;
   };
 
   Transport.prototype.seek = function (t, leadSec) {
@@ -1478,6 +1511,8 @@
     if (this.playing) {
       var lead = (typeof leadSec === 'number' && isFinite(leadSec)) ? Math.max(0.015, leadSec) : 0.08;
       this.anchor = this.ctx.currentTime + lead;
+      this.wallAnchorMs = wallNowMs() + lead * 1000;
+      this.usingWallClock = (this.ctx.state !== 'running');
     }
   };
 
@@ -1495,11 +1530,40 @@
     this.ended = false;
   }
 
+  Player.prototype.realignAfterAudioResume = function () {
+    if (!this.transport.playing) return;
+    if (this.transport.syncToAudioCtx()) {
+      var t = this.transport.time();
+      this.idx = lowerBound(this.song.events, t);
+      this.pump();
+    }
+  };
+
+  Player.prototype.nudge = function (deltaSec) {
+    if (!this.transport.playing) return;
+    this.transport.nudge(deltaSec);
+    if (deltaSec > 0) {
+      this.idx = lowerBound(this.song.events, this.transport.time());
+    }
+    this.pump();
+  };
+
   Player.prototype.pump = function () {
     var t = this.transport.time();
+    var events = this.song.events;
+    if (this.transport.usingWallClock) {
+      if (this.transport.ctx.state === 'running') {
+        this.transport.syncToAudioCtx();
+        t = this.transport.time();
+        this.idx = lowerBound(events, t);
+      } else {
+        /* AudioContext still suspended: keep visual index advancing without queuing silent/burst nodes */
+        while (this.idx < events.length && events[this.idx].t < t) this.idx++;
+        return;
+      }
+    }
     var horizon = t + 0.32;
     var ctxNow = this.transport.ctx.currentTime;
-    var events = this.song.events;
     while (this.idx < events.length && events[this.idx].t < t - 0.02) this.idx++;
     while (this.idx < events.length && events[this.idx].t <= horizon) {
       var e = events[this.idx++];
