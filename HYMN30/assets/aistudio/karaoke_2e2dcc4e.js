@@ -1171,6 +1171,7 @@
     this.loaded = 0;
     this.allLoaded = false;
     this.failed = false;
+    this.muted = false;
 
     this.master = ctx.createGain();
     this.master.gain.value = 1.65;
@@ -1186,6 +1187,8 @@
     limiter.ratio.value = 20;
     limiter.attack.value = 0.002;
     limiter.release.value = 0.15;
+    this._comp = comp;
+    this._masterConnected = true;
     this.master.connect(comp);
     comp.connect(limiter);
     limiter.connect(ctx.destination);
@@ -1264,7 +1267,35 @@
     return best;
   };
 
+  Piano.prototype.setMuted = function (muted) {
+    var next = !!muted;
+    this.muted = next;
+    try {
+      var now = this.ctx.currentTime || 0;
+      if (this.master && this.master.gain) {
+        if (this.master.gain.cancelScheduledValues) {
+          this.master.gain.cancelScheduledValues(now);
+        }
+        if (this.master.gain.setValueAtTime) {
+          this.master.gain.setValueAtTime(next ? 0 : 1.65, now);
+        }
+        this.master.gain.value = next ? 0 : 1.65;
+      }
+      if (next) {
+        this.stopAll();
+        if (this._masterConnected && this._comp) {
+          this.master.disconnect(this._comp);
+          this._masterConnected = false;
+        }
+      } else if (!this._masterConnected && this._comp) {
+        this.master.connect(this._comp);
+        this._masterConnected = true;
+      }
+    } catch (e) {}
+  };
+
   Piano.prototype.schedule = function (midi, when, dur, vel, pan, inst) {
+    if (this.muted) return;
     /* 合成音色分流：弦樂墊 str / 管風琴 org / 長笛 flt（其餘走鋼琴取樣） */
     if (inst === 'str' || inst === 'org' || inst === 'flt') {
       return this.voice(midi, when, dur, vel, pan, inst);
@@ -1315,6 +1346,7 @@
      全部透過既有的 dry / reverb send 送出；每個 oscillator 都登記在 this.active，
      由 onended 自動移除，stopAll() 可一鍵中斷，不會留下殘響 node。 */
   Piano.prototype.voice = function (midi, when, dur, vel, pan, inst) {
+    if (this.muted) return;
     var ctx = this.ctx;
     var t0 = Math.max(when, ctx.currentTime + 0.002);
     var d = Math.max(0.18, dur);
@@ -1564,6 +1596,10 @@
     }
     var horizon = t + 0.32;
     var ctxNow = this.transport.ctx.currentTime;
+    if (this.piano && this.piano.muted) {
+      while (this.idx < events.length && events[this.idx].t <= horizon) this.idx++;
+      return;
+    }
     while (this.idx < events.length && events[this.idx].t < t - 0.02) this.idx++;
     while (this.idx < events.length && events[this.idx].t <= horizon) {
       var e = events[this.idx++];
