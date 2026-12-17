@@ -41,7 +41,6 @@
   var player = null;
   var view = null;
   var lastRenderT = 0;
-  var roll = null;
   var chips = [];
   var ready = false;
   var pendingAutoPlay = false;
@@ -383,8 +382,8 @@
     }
   }
 
-  /* ---- jianpu strip above the roll: fullwidth digits scroll left with the music ---- */
-  var jpState = { song: null, trackKey: '', notesMeta: [], barsMeta: null, dns: null, pxPerBeat: 44, cur: -2, dashes: [], dashCur: -2 };
+  /* ---- jianpu strip: compact optical spacing based on JianPu glyph ink bounds ---- */
+  var jpState = { song: null, trackKey: '', notesMeta: [], anchors: [], tailSlope: 24, dns: null, cur: -2, dashes: [], dashCur: -2, accEm: 0.48, accEmKey: '' };
   function jpDegOf(n, sc) {
     if (n.deg != null) {
       var sh = n.sharp ? 1 : (n.acc === '#' ? 1 : (n.acc === 'b' || n.acc === '\u266d' ? -1 : 0));
@@ -409,10 +408,115 @@
     }
     return { deg: 1, oct: 0, sharp: 0 };
   }
-  function jpBuildSegment(notes, chords, u, sc, baseBeat, secEndBeat, isLastVocal, pxPerBeat, noteOffset, segId, opts) {
+  function jpAnchorX(W, fontPx) {
+    var x = Math.max(fontPx * 1.15, Math.min(fontPx * 3.0, W * 0.11));
+    return Math.min(x, W * 0.24);
+  }
+  function jpMeasureAccEm(strip, fontPx) {
+    var key = fontPx.toFixed(1);
+    if (jpState.accEmKey === key) return jpState.accEm;
+    var val = 0.48;
+    try {
+      if (strip && document.createElement) {
+        var probe = document.createElement('span');
+        probe.className = 'dn';
+        probe.style.visibility = 'hidden';
+        probe.style.pointerEvents = 'none';
+        probe.innerHTML = '<span class="acc">\u266d</span>';
+        strip.appendChild(probe);
+        var pw = probe.getBoundingClientRect().width;
+        strip.removeChild(probe);
+        if (pw > 0 && fontPx > 0) {
+          val = Math.max(0.32, Math.min(0.95, pw / fontPx + 0.05));
+        }
+      }
+    } catch (e) {}
+    jpState.accEm = val;
+    jpState.accEmKey = key;
+    return val;
+  }
+  function jpPushAnchor(anchors, beat, x) {
+    if (!anchors.length) {
+      anchors.push({ beat: beat, x: x });
+      return;
+    }
+    var prev = anchors[anchors.length - 1];
+    if (beat > prev.beat + 1e-6) {
+      anchors.push({ beat: beat, x: Math.max(prev.x, x) });
+    } else if (x > prev.x) {
+      prev.x = x;
+    }
+  }
+  function jpBeatToX(beat, anchors, tailSlope) {
+    if (!anchors || !anchors.length) return 0;
+    if (beat <= anchors[0].beat) return anchors[0].x;
+    var last = anchors[anchors.length - 1];
+    if (beat >= last.beat) return last.x + (beat - last.beat) * (tailSlope || 24);
+    var lo = 0, hi = anchors.length - 1;
+    while (lo + 1 < hi) {
+      var mid = (lo + hi) >> 1;
+      if (anchors[mid].beat <= beat) lo = mid;
+      else hi = mid;
+    }
+    var a = anchors[lo], b = anchors[hi];
+    var span = b.beat - a.beat;
+    if (span <= 1e-6) return b.x;
+    return a.x + (b.x - a.x) * ((beat - a.beat) / span);
+  }
+  function jpInkBoxEm(cell, accEm) {
+    if (cell.kind === 'dash') {
+      if (cell.txt === ':') return { l: 0.08, r: 0.42 };
+      return { l: 0.235, r: 0.76 };
+    }
+    if (cell.kind === 'restCell') {
+      var rAug = cell.txt.indexOf('L') >= 0;
+      var rUl = cell.txt.indexOf('x') >= 0 || cell.txt.indexOf('b') >= 0;
+      return { l: 0.24, r: rAug ? 0.96 : (rUl ? 0.755 : 0.715) };
+    }
+    var flatOff = cell.hasFlat ? accEm : 0;
+    var l = cell.hasFlat ? 0.02 : (cell.hasSharp ? -0.05 : 0.24);
+    var r = flatOff + (cell.hasAug ? 0.96 : (cell.hasUl ? 0.755 : 0.715));
+    return { l: l, r: r };
+  }
+  function jpGapAfterEm(cell, nextCell, u, denom, nomNum) {
+    var r = (cell.cellDur || u) / u;
+    var g;
+    if (cell.hasAug) {
+      g = r <= 0.45 ? 0.13 : (r <= 0.85 ? 0.16 : 0.22);
+    } else if (cell.kind === 'dash') {
+      g = cell.txt === ':' ? 0.20 : 0.29;
+    } else if (r <= 0.30) {
+      g = 0.14;
+    } else if (r <= 0.40) {
+      g = 0.16;
+    } else if (r <= 0.60) {
+      g = 0.19;
+    } else if (r <= 0.85) {
+      g = 0.24;
+    } else {
+      var isCompound8 = denom === 8 && (nomNum === 6 || nomNum === 9 || nomNum === 12);
+      g = (nextCell && nextCell.kind === 'dash') ? 0.28 : (isCompound8 ? 0.23 : 0.32);
+    }
+    if (nextCell && nextCell.kind === 'dig') {
+      var nbRel = nextCell.barBeatOffset || 0;
+      var uMod = Math.abs(((nbRel / u) % 1 + 1) % 1);
+      var onUnit = uMod < 0.04 || uMod > 0.96;
+      if (r < 0.88 && onUnit) {
+        g += 0.13;
+      } else if (denom === 8 && (nomNum === 6 || nomNum === 9 || nomNum === 12) && r <= 1.05) {
+        var gMod = Math.abs(((nbRel / (3 * u)) % 1 + 1) % 1);
+        if (gMod < 0.04 || gMod > 0.96) g += 0.15;
+      }
+    }
+    return g;
+  }
+  function jpBuildSegment(notes, chords, u, sc, baseBeat, secEndBeat, isLastVocal, layout, noteOffset, segId, opts) {
     opts = opts || {};
     var exactBpb = opts.exactBpb || 0;
     var nbars = opts.nbars || 0;
+    var fontPx = layout.fontPx;
+    var density = layout.density;
+    var barPadPx = layout.barPadPx;
     var rawNotes = exactBpb
       ? (notes || [])
       : ((H && H.normalizeNotes) ? H.normalizeNotes(notes, chords, sc.time) : (notes || []));
@@ -421,7 +525,7 @@
       var bb = b.bar == null ? (exactBpb ? 0 : 1) : b.bar;
       return (ab - bb) || ((a.beat || 1) - (b.beat || 1));
     });
-    if (!sortedAll.length) return { html: '', notesMeta: [], barsMeta: {}, nextOffset: noteOffset };
+    if (!sortedAll.length) return { html: '', notesMeta: [], anchors: [], nextOffset: noteOffset, endX: layout.startX, hasTrailingBarline: false };
 
     var sorted = sortedAll;
     var barDur = {};
@@ -457,7 +561,7 @@
           var b = (n.bar == null ? 1 : n.bar);
           return b >= firstBar && b < firstBar + nbars;
         });
-        if (!sorted.length) return { html: '', notesMeta: [], barsMeta: {}, nextOffset: noteOffset };
+        if (!sorted.length) return { html: '', notesMeta: [], anchors: [], nextOffset: noteOffset, endX: layout.startX, hasTrailingBarline: false };
       }
     }
 
@@ -555,12 +659,15 @@
         i = j + 1;
       }
     })();
-    var h = '', notesMeta = [], barsMeta = {};
+
     var LETTERS = 'asdfghj';
+    var timeParts = String(sc.time || '4/4').split('/');
+    var nomNum = parseInt(timeParts[0], 10) || 4;
+    var denom = parseInt(timeParts[1], 10) || 4;
     var displayBars = exactBpb
       ? sortedBars
       : Object.keys(sorted.reduce(function (acc, n) { acc[n.bar == null ? 1 : n.bar] = true; return acc; }, {})).map(Number).sort(function (a, b) { return a - b; });
-    var nomBpb = exactBpb || (song && song.bpb) || (parseInt(String(sc.time || '4/4').split('/')[0], 10) || 4);
+    var nomBpb = exactBpb || (song && song.bpb) || nomNum;
     var segFullBar = nomBpb;
     if (!exactBpb && sortedBars.length > 2) {
       var durHist = {}, bestDurCnt = -1, bestDurVal = segFullBar;
@@ -574,7 +681,7 @@
       });
       if (bestDurCnt > 0) segFullBar = bestDurVal;
     }
-    /* 合併因換行而被資料拆成兩個相鄰 bar 編號的同一小節，避免中間多畫小節線並誤將後半段單獨縮排 */
+    /* 合併因換行而被資料拆成兩個相鄰 bar 編號的同一小節，避免中間多畫小節線 */
     var splitWithPrev = {};
     if (!exactBpb && displayBars.length >= 2) {
       var firstDispDur = barDur[displayBars[0]] || 0;
@@ -616,35 +723,37 @@
         }
       }
     }
+
+    var effBars = [];
+    var effBarMap = {};
     displayBars.forEach(function (b, bi) {
       var barStartB = exactBpb ? (b * exactBpb) : (baseBeat + (barCum[b] || 0) - (barCum[firstBar] || 0));
       var barEndB = exactBpb ? ((b + 1) * exactBpb) : (barStartB + (barDur[b] || 0));
       var mergedParent = splitWithPrev[b];
-      if (mergedParent != null && barsMeta[segId + '_' + mergedParent]) {
-        barsMeta[segId + '_' + mergedParent].endPx = barEndB * pxPerBeat;
+      if (mergedParent != null && effBarMap[mergedParent]) {
+        effBarMap[mergedParent].barEndBeat = barEndB;
         return;
       }
-      var barKey = segId + '_' + b;
-      barsMeta[barKey] = {
-        startPx: barStartB * pxPerBeat,
-        endPx: barEndB * pxPerBeat,
-        hasLeftBarline: bi > 0 || segId > 0
+      var eb = {
+        key: segId + '_' + b,
+        barStartBeat: barStartB,
+        barEndBeat: barEndB,
+        emitLeftBarline: bi > 0,
+        cells: []
       };
+      effBars.push(eb);
+      effBarMap[b] = eb;
     });
-    for (var bi = 1; bi < displayBars.length; bi++) {
-      var db = displayBars[bi];
-      if (splitWithPrev[db] != null) continue;
-      var blBeat = exactBpb ? (db * exactBpb) : (baseBeat + (barCum[db] || 0) - (barCum[firstBar] || 0));
-      h += '<span class="dn barline" style="left:' + (blBeat * pxPerBeat).toFixed(1) + 'px">\u2019</span>';
-    }
+
+    var notesMeta = [];
     var segStarts = sorted.map(function (n) { return noteAbsBeat(n); });
     var chronoStarts = segStarts.slice().sort(function (a, b) { return a - b; });
+    var cellSeq = 0;
     sorted.forEach(function (n, i) {
       var nb = (n.bar == null ? (exactBpb ? 0 : 1) : n.bar);
-      var effBar = splitWithPrev[nb] != null ? splitWithPrev[nb] : nb;
-      var barKey = segId + '_' + effBar;
+      var effBarId = splitWithPrev[nb] != null ? splitWithPrev[nb] : nb;
+      var targetBar = effBarMap[effBarId] || effBars[effBars.length - 1];
       var absStartB = segStarts[i];
-      var leftPx = absStartB * pxPerBeat;
       var nextStartB = secEndBeat;
       for (var ci2 = 0; ci2 < chronoStarts.length; ci2++) {
         if (chronoStarts[ci2] > absStartB + 1e-6) { nextStartB = chronoStarts[ci2]; break; }
@@ -657,8 +766,7 @@
 
       var d = jpDegOf(n, sc);
       var dm = noteCells[i].dm;
-      var pre = '';
-      if (tripMid[i]) pre += 'o';
+      var pre = tripMid[i] ? 'o' : '';
       var octCh = '', ulCh = dm.ul;
       if (!n.rest) {
         if (d.oct > 0) { for (var o1 = 0; o1 < d.oct; o1++) octCh += 'r'; }
@@ -668,22 +776,100 @@
           else { for (var o2 = 0; o2 < -d.oct; o2++) octCh += 'z'; }
         }
       }
-      var sharpPre = n.rest ? '' : (d.sharp === 1 ? 'q' : '');
-      var flatHtml = (!n.rest && d.sharp === -1) ? '<span class="acc">\u266d</span>' : '';
+      var hasSharp = !n.rest && d.sharp === 1;
+      var hasFlat = !n.rest && d.sharp === -1;
+      var hasUl = (ulCh === 'x' || ulCh === 'b' || octCh === 'v' || octCh === 'm');
+      var sharpPre = hasSharp ? 'q' : '';
+      var flatHtml = hasFlat ? '<span class="acc">\u266d</span>' : '';
       var letter = n.rest ? 'k' : LETTERS.charAt(d.deg - 1);
       var cls = 'dn' + (n.rest ? ' rst' : '') + (slurNotes[i] ? ' sl' : '');
-      var leftStr = leftPx.toFixed(1);
-      h += '<span class="' + cls + '" data-i="' + globalIdx + '" data-jpbar="' + barKey + '" data-left="' + leftStr + '" style="left:' + leftStr + 'px">' +
-        flatHtml + pre + sharpPre + octCh + ulCh + letter + (dm.aug ? 'L' : '') + '</span>';
+      var baseBeatOff = (n.beat || 1) - 1;
+      var accEm = hasFlat ? layout.getAccEm() : 0.48;
+      var digCell = {
+        kind: 'dig',
+        beat: absStartB,
+        cellDur: noteCells[i].cells.length > 1 ? Math.min(durB, u) : durB,
+        barBeatOffset: baseBeatOff,
+        order: cellSeq++,
+        hasSharp: hasSharp,
+        hasFlat: hasFlat,
+        hasUl: hasUl,
+        hasAug: !!dm.aug,
+        cls: cls,
+        attrs: 'data-i="' + globalIdx + '"',
+        inner: flatHtml + pre + sharpPre + octCh + ulCh + letter + (dm.aug ? 'L' : '')
+      };
+      var digBox = jpInkBoxEm(digCell, accEm);
+      digCell.inkL = digBox.l;
+      digCell.inkW = (digBox.r - digBox.l) * fontPx;
+      targetBar.cells.push(digCell);
+
       noteCells[i].cells.forEach(function (cell) {
         if (cell.kind !== 'dash' && cell.kind !== 'restCell') return;
         var cellStartBeat = absStartB + cell.offsetBeat;
         var cellEndBeat = Math.min(cellStartBeat + cell.durBeat, absEndB);
         var extraCls = cell.kind === 'restCell' ? 'dn dash rst' : ('dn dash' + (slurNotes[i] ? ' sl' : ''));
-        var cellLeftStr = (cellStartBeat * pxPerBeat).toFixed(1);
-        h += '<span class="' + extraCls + '" data-dash="' + globalIdx + '" data-jpbar="' + barKey + '" data-left="' + cellLeftStr + '" data-start="' + cellStartBeat.toFixed(4) + '" data-end="' + cellEndBeat.toFixed(4) + '" style="left:' + cellLeftStr + 'px">' + cell.txt + '</span>';
+        var subCell = {
+          kind: cell.kind,
+          beat: cellStartBeat,
+          cellDur: cell.durBeat || u,
+          barBeatOffset: baseBeatOff + cell.offsetBeat,
+          order: cellSeq++,
+          txt: cell.txt,
+          hasAug: cell.txt.indexOf('L') >= 0,
+          cls: extraCls,
+          attrs: 'data-dash="' + globalIdx + '" data-start="' + cellStartBeat.toFixed(4) + '" data-end="' + cellEndBeat.toFixed(4) + '"',
+          inner: cell.txt
+        };
+        var subBox = jpInkBoxEm(subCell, 0.48);
+        subCell.inkL = subBox.l;
+        subCell.inkW = (subBox.r - subBox.l) * fontPx;
+        targetBar.cells.push(subCell);
       });
     });
+
+    var h = '';
+    var anchors = [];
+    var cursorX = layout.startX;
+    for (var ebi = 0; ebi < effBars.length; ebi++) {
+      var eb = effBars[ebi];
+      if (eb.emitLeftBarline) {
+        h += '<span class="dn barline" style="left:' + cursorX.toFixed(1) + 'px">\u2019</span>';
+      }
+      if (!eb.cells.length) {
+        jpPushAnchor(anchors, eb.barStartBeat, cursorX);
+        cursorX += Math.max(barPadPx * 2, ((eb.barEndBeat - eb.barStartBeat) / Math.max(u, 0.25)) * 0.6 * fontPx);
+        jpPushAnchor(anchors, eb.barEndBeat, cursorX);
+        continue;
+      }
+      eb.cells.sort(function (a, b) {
+        return (a.beat - b.beat) || (a.order - b.order);
+      });
+      cursorX += barPadPx;
+      var prevCell = null;
+      for (var ci = 0; ci < eb.cells.length; ci++) {
+        var c = eb.cells[ci];
+        var inkLeftX;
+        if (prevCell && Math.abs(c.beat - prevCell.beat) < 1e-4) {
+          inkLeftX = prevCell.inkLeftX;
+          cursorX = Math.max(cursorX, inkLeftX + c.inkW);
+        } else {
+          if (prevCell) {
+            cursorX += jpGapAfterEm(prevCell, c, u, denom, nomNum) * density * fontPx;
+          }
+          inkLeftX = cursorX;
+          cursorX = inkLeftX + c.inkW;
+          prevCell = c;
+          jpPushAnchor(anchors, c.beat, inkLeftX);
+        }
+        c.inkLeftX = inkLeftX;
+        var leftPx = inkLeftX - c.inkL * fontPx;
+        h += '<span class="' + c.cls + '" ' + c.attrs + ' style="left:' + leftPx.toFixed(1) + 'px">' + c.inner + '</span>';
+      }
+      cursorX += barPadPx;
+      jpPushAnchor(anchors, eb.barEndBeat, cursorX);
+    }
+
     var segLastBar = displayBars[displayBars.length - 1];
     var endBarBeat = exactBpb
       ? (secEndBeat != null ? secEndBeat : ((segLastBar + 1) * exactBpb))
@@ -693,165 +879,31 @@
       : ((barDur[segLastBar] || 0) + (splitWithPrev[segLastBar] != null ? (barDur[splitWithPrev[segLastBar]] || 0) : 0));
     var isLastBarComplete = lastBarDur >= segFullBar - 0.05;
     if (isLastVocal) {
-      h += '<span class="dn barline" style="left:' + (endBarBeat * pxPerBeat).toFixed(1) + 'px">//</span>';
+      /* '//' ink starts at -0.80em from its translateX(-50%) anchor */
+      h += '<span class="dn barline" style="left:' + (cursorX + 0.80 * fontPx).toFixed(1) + 'px">//</span>';
     } else if (isLastBarComplete) {
-      h += '<span class="dn barline" style="left:' + (endBarBeat * pxPerBeat).toFixed(1) + 'px">\u2019</span>';
+      h += '<span class="dn barline" style="left:' + cursorX.toFixed(1) + 'px">\u2019</span>';
     }
-    return { html: h, notesMeta: notesMeta, barsMeta: barsMeta, nextOffset: noteOffset + sorted.length };
+    jpPushAnchor(anchors, endBarBeat, cursorX);
+    return {
+      html: h,
+      notesMeta: notesMeta,
+      anchors: anchors,
+      nextOffset: noteOffset + sorted.length,
+      startBeat: effBars[0].barStartBeat,
+      endBeat: endBarBeat,
+      endX: cursorX,
+      hasTrailingBarline: isLastVocal || isLastBarComplete
+    };
   }
-  function jpFitBars(track, barsMeta) {
-    if (!track || !barsMeta) return;
-    var els = track.querySelectorAll('.dn[data-jpbar]');
-    if (!els || !els.length) return;
-
-    for (var r = 0; r < els.length; r++) {
-      var rel = els[r];
-      rel.style.fontSize = '';
-      rel.style.top = '';
-      var origL = rel.getAttribute('data-left');
-      if (origL != null) rel.style.left = origL + 'px';
-    }
-
-    try {
-      if (document.fonts && document.fonts.forEach) {
-        var jpPending = false;
-        document.fonts.forEach(function (f) {
-          if (f && f.family && f.family.replace(/['"]/g, '') === 'JianPu') {
-            if (f.status === 'loading' || f.status === 'unloaded') jpPending = true;
-          }
-        });
-        if (jpPending) return;
-      }
-    } catch (e) {}
-
-    var trackFontPx = parseFloat(getComputedStyle(track).fontSize) || 24;
-    var groups = {};
-    for (var i = 0; i < els.length; i++) {
-      var el = els[i];
-      var key = el.getAttribute('data-jpbar');
-      if (!groups[key]) groups[key] = [];
-      groups[key].push({
-        el: el,
-        origLeft: parseFloat(el.getAttribute('data-left')) || 0,
-        w: el.getBoundingClientRect().width || el.offsetWidth || 0
-      });
-    }
-
-    var sidePadding = Math.max(2.5, trackFontPx * 0.11);
-    var rightPad = 2.5;
-    var overlapTol = Math.max(3.5, trackFontPx * 0.14);
-
-    Object.keys(groups).forEach(function (barKey) {
-      var meta = barsMeta[barKey];
-      var items = groups[barKey];
-      if (!meta || !items || !items.length) return;
-      items.sort(function (a, b) { return a.origLeft - b.origLeft; });
-
-      var minLeft = meta.hasLeftBarline ? (meta.startPx + 2.5) : meta.startPx;
-      var maxRight = meta.endPx - rightPad;
-      var availBarW = maxRight - minLeft;
-      if (availBarW <= 8) return;
-
-      var visW = [];
-      var sumVisW = 0;
-      for (var v = 0; v < items.length; v++) {
-        var vw = Math.max(5, items[v].w - sidePadding);
-        visW[v] = vw;
-        sumVisW += vw;
-      }
-
-      var minPackGap = 0.8;
-      var totalNeededAtFull = sumVisW + minPackGap * Math.max(0, items.length - 1);
-      var barOverflows = totalNeededAtFull > availBarW;
-
-      var overlapCount = 0;
-      var maxOverlap = 0;
-      var tightestScale = 1;
-      for (var j = 0; j < items.length - 1; j++) {
-        var dx = items[j + 1].origLeft - items[j].origLeft;
-        if (dx <= 0.5) continue;
-        var ov = visW[j] - dx;
-        if (ov > overlapTol) {
-          overlapCount++;
-          if (ov > maxOverlap) maxOverlap = ov;
-          tightestScale = Math.min(tightestScale, (dx - 0.5) / visW[j]);
-        }
-      }
-
-      var lastIdx = items.length - 1;
-      var lastOverflow = (items[lastIdx].origLeft + visW[lastIdx]) - maxRight;
-
-      /* Normal bars stay 100% untouched unless they genuinely overflow the bar or overlap noticeably */
-      if (!barOverflows && overlapCount === 0 && lastOverflow <= 2.0) {
-        return;
-      }
-
-      /* If the bar isn't full and only the last note slightly crosses the right barline,
-         nudge positions inside the bar without shrinking the font */
-      if (!barOverflows && overlapCount === 0 && lastOverflow > 2.0) {
-        var posOnly = [];
-        for (var q = 0; q < items.length; q++) {
-          posOnly[q] = Math.max(minLeft, items[q].origLeft);
-        }
-        posOnly[lastIdx] = Math.max(minLeft, maxRight - visW[lastIdx]);
-        for (var qb = lastIdx - 1; qb >= 0; qb--) {
-          posOnly[qb] = Math.max(minLeft, Math.min(posOnly[qb], posOnly[qb + 1] - visW[qb] - minPackGap));
-        }
-        for (var qp = 0; qp < items.length; qp++) {
-          if (Math.abs(posOnly[qp] - items[qp].origLeft) > 0.2) {
-            items[qp].el.style.left = posOnly[qp].toFixed(1) + 'px';
-          }
-        }
-        return;
-      }
-
-      var scale = 1;
-      if (barOverflows && sumVisW > 0) {
-        scale = Math.min(scale, (availBarW - minPackGap * Math.max(0, items.length - 1)) / sumVisW);
-      }
-      if (overlapCount > 0) {
-        var adjScale = Math.max(0.65, tightestScale);
-        scale = Math.min(scale, adjScale);
-      }
-
-      var appliedScale = Math.max(0.48, Math.min(1, scale));
-      if (appliedScale >= 0.98) return;
-
-      var pos = [];
-      var sw = [];
-      for (var k = 0; k < items.length; k++) {
-        var itemEl = items[k].el;
-        itemEl.style.fontSize = (appliedScale * 100).toFixed(1) + '%';
-        itemEl.style.top = ((1 - appliedScale) * 0.4 * trackFontPx).toFixed(1) + 'px';
-        sw[k] = visW[k] * appliedScale;
-        pos[k] = Math.max(minLeft, items[k].origLeft);
-      }
-
-      var packGap = appliedScale < 0.65 ? 0.6 : 1.0;
-      for (var f = 1; f < items.length; f++) {
-        if (pos[f] < pos[f - 1] + sw[f - 1] + packGap) {
-          pos[f] = pos[f - 1] + sw[f - 1] + packGap;
-        }
-      }
-      if (pos[lastIdx] + sw[lastIdx] > maxRight) {
-        pos[lastIdx] = Math.max(minLeft, maxRight - sw[lastIdx]);
-        for (var b = lastIdx - 1; b >= 0; b--) {
-          pos[b] = Math.max(minLeft, Math.min(pos[b], pos[b + 1] - sw[b] - packGap));
-        }
-      }
-      for (var p = 0; p < items.length; p++) {
-        if (Math.abs(pos[p] - items[p].origLeft) > 0.2) {
-          items[p].el.style.left = pos[p].toFixed(1) + 'px';
-        }
-      }
-    });
-  }
-  function jpBuildFullTrack(u, sc, W) {
-    var spb = (song && song.spb) || 0.75;
+  function jpBuildFullTrack(u, sc, W, fontPx, device, orient, getAccEm) {
     var bpb = (song && song.bpb) || (parseInt(String(sc.time || '4/4').split('/')[0], 10) || 4);
-    var pxPerBeat = spb * W / 5.0;
     var sections = (song && song.sections) || [];
-    var html = '', notesMeta = [], barsMeta = {}, noteOffset = 0, segId = 0;
+    var density = device === 'phone' ? (orient === 'portrait' ? 0.94 : 1.00) : (device === 'tablet' ? 1.04 : 1.06);
+    var barPadPx = Math.max(0.28, 0.34 * density) * fontPx;
+    var anchorX = jpAnchorX(W, fontPx);
+    var availAhead = Math.max(fontPx * 4, W - anchorX);
+    var specs = [];
 
     if (sc.sections && sc.form) {
       /* Section-based format: jianpu only on main vocal sections (verse / chorus) */
@@ -862,32 +914,24 @@
         if (!bySec[si]) bySec[si] = [];
         bySec[si].push(n);
       });
-      var lastVocalSi = -1;
-      sections.forEach(function (s, si) {
-        if ((s.type === 'verse' || s.type === 'chorus') && bySec[si] && bySec[si].length) lastVocalSi = si;
-      });
       sections.forEach(function (s, si) {
         if (s.type !== 'verse' && s.type !== 'chorus') return;
         var list = bySec[si];
         if (!list || !list.length) return;
-        var sStart = (s.start - 1) * bpb;
-        var sEnd = (s.end - 1) * bpb;
-        var seg = jpBuildSegment(list, sc.chords || [], u, sc, sStart, sEnd, si === lastVocalSi, pxPerBeat, noteOffset, segId++, { exactBpb: bpb });
-        html += seg.html;
-        notesMeta = notesMeta.concat(seg.notesMeta);
-        Object.assign(barsMeta, seg.barsMeta);
-        noteOffset = seg.nextOffset;
+        specs.push({
+          list: list,
+          chords: sc.chords || [],
+          start: (s.start - 1) * bpb,
+          end: (s.end - 1) * bpb,
+          opts: { exactBpb: bpb }
+        });
       });
     } else {
       var st = sc.structure || {};
       var verseBars = st.verse_bars || 8;
       var hasChorus = !!(sc.melody_chorus && sc.melody_chorus.length);
       var chorusBars = hasChorus ? (st.chorus_bars || verseBars) : 0;
-      var lastVocalIdx = -1;
-      sections.forEach(function (s, idx) {
-        if (s.type === 'verse' || s.type === 'chorus') lastVocalIdx = idx;
-      });
-      sections.forEach(function (s, idx) {
+      sections.forEach(function (s) {
         var list = null, chordList = null, secBars = 0;
         if (s.type === 'verse') {
           list = sc.melody || [];
@@ -899,19 +943,61 @@
           secBars = chorusBars;
         }
         if (!list || !list.length) return;
-        var seg = jpBuildSegment(list, chordList, u, sc, s.start, s.end, idx === lastVocalIdx, pxPerBeat, noteOffset, segId++, { nbars: secBars });
-        html += seg.html;
-        notesMeta = notesMeta.concat(seg.notesMeta);
-        Object.assign(barsMeta, seg.barsMeta);
-        noteOffset = seg.nextOffset;
+        specs.push({
+          list: list,
+          chords: chordList,
+          start: s.start,
+          end: s.end,
+          opts: { nbars: secBars }
+        });
       });
     }
+
+    var html = '', notesMeta = [], anchors = [], noteOffset = 0, cursorX = 0;
+    var prevSeg = null;
+    for (var si = 0; si < specs.length; si++) {
+      var sp = specs[si];
+      if (!prevSeg) {
+        if (sp.start > 0.05) {
+          jpPushAnchor(anchors, 0, 0);
+          cursorX = Math.min((sp.start / Math.max(u, 0.25)) * 0.85 * fontPx, Math.max(fontPx * 2.0, availAhead * 0.28));
+        }
+      } else {
+        var gapBeats = sp.start - prevSeg.endBeat;
+        if (gapBeats > 0.05) {
+          var gapUnits = gapBeats / Math.max(u, 0.25);
+          cursorX += Math.max(fontPx * 1.5, Math.min(fontPx * 2.8, gapUnits * 0.55 * fontPx * density));
+        }
+      }
+      var seg = jpBuildSegment(
+        sp.list, sp.chords, u, sc, sp.start, sp.end,
+        si === specs.length - 1,
+        { fontPx: fontPx, density: density, barPadPx: barPadPx, startX: cursorX, getAccEm: getAccEm },
+        noteOffset, si, sp.opts
+      );
+      if (!seg.anchors.length) continue;
+      html += seg.html;
+      notesMeta = notesMeta.concat(seg.notesMeta);
+      for (var ai = 0; ai < seg.anchors.length; ai++) {
+        jpPushAnchor(anchors, seg.anchors[ai].beat, seg.anchors[ai].x);
+      }
+      noteOffset = seg.nextOffset;
+      cursorX = seg.endX;
+      prevSeg = seg;
+    }
+
     notesMeta.sort(function (a, b) {
       if (Math.abs(a.startBeat - b.startBeat) > 1e-6) return a.startBeat - b.startBeat;
       if (a.isRest !== b.isRest) return a.isRest ? -1 : 1;
       return a.idx - b.idx;
     });
-    return { html: html, notesMeta: notesMeta, barsMeta: barsMeta, pxPerBeat: pxPerBeat, W: W };
+    return {
+      html: html,
+      notesMeta: notesMeta,
+      anchors: anchors,
+      tailSlope: (0.75 * fontPx) / Math.max(u, 0.25),
+      W: W
+    };
   }
   function updateJianpu(beat, sec) {
     var strip = document.getElementById('jianpuStrip');
@@ -921,6 +1007,7 @@
       jpState.song = song;
       jpState.trackKey = '';
       jpState.notesMeta = [];
+      jpState.anchors = [];
       jpState.dns = null;
       jpState.cur = -2;
       jpState.dashCur = -2;
@@ -943,17 +1030,29 @@
     var denom = parseInt(String(sc.time || '4/4').split('/')[1], 10) || 4;
     var u = 4 / denom;
     var W = strip.clientWidth;
-    var trackKey = (song.duration || 0).toFixed(2) + '|' + ((sc.melody && sc.melody.length) || 0) + '|' + ((sc.melody_chorus && sc.melody_chorus.length) || 0);
+    if (!W) return;
+    var fontPx = parseFloat(getComputedStyle(strip).fontSize) || 28;
+    var rootDs = document.documentElement.dataset || {};
+    var device = rootDs.device || 'desktop';
+    var orient = rootDs.orient || 'landscape';
+    var trackKey = (song.duration || 0).toFixed(2) + '|' + ((sc.melody && sc.melody.length) || 0) + '|' + ((sc.melody_chorus && sc.melody_chorus.length) || 0) + '|' + fontPx.toFixed(1) + '|' + device + '|' + orient;
     if (jpState.trackKey !== trackKey || jpState.W !== W) {
       jpState.trackKey = trackKey;
       jpState.W = W;
-      var built = jpBuildFullTrack(u, sc, W);
+      var built = jpBuildFullTrack(u, sc, W, fontPx, device, orient, function () {
+        return jpMeasureAccEm(strip, fontPx);
+      });
       jpState.notesMeta = built.notesMeta;
-      jpState.barsMeta = built.barsMeta;
-      jpState.pxPerBeat = built.pxPerBeat;
+      jpState.anchors = built.anchors;
+      jpState.tailSlope = built.tailSlope;
       track.innerHTML = built.html;
-      jpFitBars(track, built.barsMeta);
-      jpState.dns = track.querySelectorAll('.dn[data-i]');
+      var dnsMap = [];
+      var noteNodes = track.querySelectorAll('.dn[data-i]');
+      for (var ni = 0; ni < noteNodes.length; ni++) {
+        var idxAttr = parseInt(noteNodes[ni].getAttribute('data-i'), 10);
+        if (!isNaN(idxAttr)) dnsMap[idxAttr] = noteNodes[ni];
+      }
+      jpState.dns = dnsMap;
       jpState.dashes = Array.prototype.map.call(track.querySelectorAll('.dn.dash'), function (el) {
         return {
           el: el,
@@ -965,7 +1064,9 @@
       jpState.dashCur = -2;
     }
     var spb = song.spb || 0.75;
-    var tx = (1.6 - beat * spb) / 5.0 * W;
+    var anchorX = jpAnchorX(W, fontPx);
+    var curX = jpBeatToX(beat, jpState.anchors, jpState.tailSlope);
+    var tx = anchorX - curX;
     track.style.transform = 'translateX(' + tx.toFixed(1) + 'px)';
 
     var leadSec = (transport && transport.playing) ? Math.min(0.30, spb * 0.45) : 0;
@@ -1001,9 +1102,19 @@
 
   try {
     if (document.fonts) {
+      var lastJpFontState = null;
       var refitJianpuOnFont = function () {
-        var tr = document.getElementById('jianpuTrack');
-        if (tr && jpState.barsMeta) jpFitBars(tr, jpState.barsMeta);
+        var st = '';
+        if (document.fonts.forEach) {
+          document.fonts.forEach(function (f) {
+            if (f && f.family && f.family.replace(/['"]/g, '') === 'JianPu') st += f.status;
+          });
+        }
+        if (lastJpFontState !== null && st === lastJpFontState) return;
+        lastJpFontState = st;
+        jpState.trackKey = '';
+        jpState.accEmKey = '';
+        if (song) render(lastRenderT);
       };
       if (document.fonts.ready) document.fonts.ready.then(refitJianpuOnFont);
       if (document.fonts.addEventListener) {
@@ -1018,7 +1129,6 @@
     var beat = t / song.spb;
     var isPlaying = !!(transport && transport.playing);
     view.update(beat, isPlaying ? Math.min(0.30, song.spb * 0.45) : 0);
-    roll.draw(t);
 
     $('#progressFill').style.width = Math.min(100, t / song.duration * 100).toFixed(2) + '%';
     $('#subClock').textContent = fmt(t) + ' / ' + fmt(song.duration);
@@ -1502,7 +1612,6 @@
     song = H.buildSong(score, accStyle);
     transport = new H.Transport(ctx, song.duration);
     view = new H.SubtitleView($('#subtitle'), song);
-    roll = new H.PianoRoll($('#roll'), song);
 
     $('#title').textContent = score.title;
     $('#headTitle').textContent = (BOOK_NAMES[book] || '詩歌') + ' ' + hymnNo;

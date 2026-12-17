@@ -189,15 +189,6 @@ h1 {
   box-shadow: 0 0 12px rgba(255, 212, 121, 0.8);
   transform: scale(1.15);
 }
-.roll {
-  display: block;
-  width: 100%;
-  height: calc(52px * var(--vscale));
-  margin-top: calc(8px * var(--vscale));
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: calc(10px * var(--vscale));
-  background: rgba(0, 0, 0, 0.26);
-}
 .stage-foot {
   display: none;
   justify-content: space-between;
@@ -223,12 +214,14 @@ body.bpm-font #subtitle { font-family: 'BpmFont', "Microsoft JhengHei", sans-ser
 .jianpu-strip {
   position: relative;
   overflow: hidden;
-  height: calc(64px * var(--vscale));
-  margin-top: calc(6px * var(--vscale));
+  height: 2.08em;
+  margin-top: calc(5px * var(--vscale));
   font-family: 'JianPu', "Microsoft JhengHei", sans-serif;
-  font-size: calc(1.92rem * var(--vscale));
+  font-size: clamp(24px, calc(1.78rem * var(--vscale)), 36px);
   color: #aab3c9;
   transition: opacity 0.15s ease;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
 }
 .jianpu-strip.is-idle .jianpu-track {
   opacity: 0;
@@ -502,7 +495,7 @@ body.bpm-font #subtitle { font-family: 'BpmFont', "Microsoft JhengHei", sans-ser
 }
 .melody.on span { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
 
-/* -------------------------------------------- Landscape (Phone / iPad / PC) -- */
+/* -------------------------------------------- Responsive (Phone / iPad / PC) -- */
 html[data-orient="landscape"] .head-titles {
   flex-direction: row;
   align-items: center;
@@ -512,52 +505,63 @@ html[data-orient="landscape"] .head-titles {
 html[data-orient="landscape"] .title {
   -webkit-line-clamp: 1;
 }
-html[data-device="phone"][data-orient="landscape"] .workspace,
-html[data-device="desktop"][data-orient="landscape"] .workspace {
-  display: grid;
-  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr);
-  align-items: stretch;
-  gap: calc(12px * var(--vscale));
+
+/* Phone portrait: trim side padding slightly & tune glyph size to display more bars */
+html[data-device="phone"][data-orient="portrait"] .app {
+  padding-left: calc(10px * var(--vscale));
+  padding-right: calc(10px * var(--vscale));
 }
-html[data-device="phone"][data-orient="landscape"] .left-pane,
-html[data-device="desktop"][data-orient="landscape"] .left-pane {
-  min-height: 0;
-  justify-content: flex-start;
-  overflow: hidden;
+html[data-device="phone"][data-orient="portrait"] .stage {
+  padding-left: calc(10px * var(--vscale));
+  padding-right: calc(10px * var(--vscale));
 }
-html[data-device="phone"][data-orient="landscape"] .chips,
-html[data-device="desktop"][data-orient="landscape"] .chips {
-  flex-wrap: wrap;
-  overflow-y: auto;
-  overflow-x: hidden;
+html[data-device="phone"][data-orient="portrait"] .jianpu-strip {
+  font-size: clamp(22px, calc(1.56rem * var(--vscale)), 28px);
 }
 
-/* Compact phone landscape: maximize lyric space while keeping stage fixed */
+/* Compact phone landscape: full-width jianpu strip on top, maximize lyric space below */
 html[data-device="phone"][data-orient="landscape"] .app {
-  padding-top: 6px;
-  padding-bottom: 6px;
-  gap: 6px;
+  padding: 5px calc(10px + env(safe-area-inset-right)) calc(5px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));
+  gap: 5px;
+}
+html[data-device="phone"][data-orient="landscape"] .workspace,
+html[data-device="phone"][data-orient="landscape"] .left-pane {
+  gap: 5px;
 }
 html[data-device="phone"][data-orient="landscape"] .meta { display: none; }
-html[data-device="phone"][data-orient="landscape"] .jianpu-strip { height: calc(50px * var(--vscale)); font-size: calc(1.56rem * var(--vscale)); }
-html[data-device="phone"][data-orient="landscape"] .roll { height: calc(36px * var(--vscale)); }
-html[data-device="phone"][data-orient="landscape"] .home-btn { width: 34px; height: 34px; border-radius: 10px; }
-html[data-device="phone"][data-orient="landscape"] .home-btn svg { width: 18px; height: 18px; }
-html[data-device="phone"][data-orient="landscape"] .dock-inner { padding: 8px 10px; }
-
-/* Tablet landscape: stacked top-to-bottom (stage on top, lyrics below) with wrapped chips */
-html[data-device="tablet"][data-orient="landscape"] .roll {
-  height: calc(60px * var(--vscale));
+html[data-device="phone"][data-orient="landscape"] .stage { padding: 5px 10px 4px; }
+html[data-device="phone"][data-orient="landscape"] .stage-top { min-height: 18px; }
+html[data-device="phone"][data-orient="landscape"] .chord { font-size: calc(1rem * var(--vscale)); }
+html[data-device="phone"][data-orient="landscape"] .jianpu-strip {
+  margin-top: 2px;
+  height: 2.04em;
+  font-size: clamp(20px, calc(1.52rem * var(--vscale)), 25px);
 }
+html[data-device="phone"][data-orient="landscape"] .chip { height: 26px; min-width: 30px; padding: 0 8px; }
+html[data-device="phone"][data-orient="landscape"] .home-btn { width: 32px; height: 32px; border-radius: 10px; }
+html[data-device="phone"][data-orient="landscape"] .home-btn svg { width: 17px; height: 17px; }
+html[data-device="phone"][data-orient="landscape"] .dock-inner { padding: 6px 10px; }
+html[data-device="phone"][data-orient="landscape"] .dock-inner > .bar { padding: 6px 8px; }
+html[data-device="phone"][data-orient="landscape"] .progress { height: 18px; margin-top: 2px; }
+html[data-device="phone"][data-orient="landscape"] .play { width: 38px; height: 38px; font-size: 1rem; }
+html[data-device="phone"][data-orient="landscape"] .ctrl { width: 32px; height: 32px; font-size: 0.95rem; }
+html[data-device="phone"][data-orient="landscape"] .melody { width: auto; height: 28px; padding: 0 10px; }
 
-/* Desktop landscape: taller piano roll inside the left pane */
-html[data-device="desktop"][data-orient="landscape"] .roll {
-  height: calc(76px * var(--vscale));
+/* Tablet & Desktop: full-width jianpu strip & wrapped verse chips */
+html[data-device="tablet"][data-orient="landscape"] .app {
+  max-width: 1320px;
 }
-
-/* Tablet (portrait & landscape) & Portrait Desktop: allow wrapped verse chips */
+html[data-device="tablet"][data-orient="landscape"] .jianpu-strip {
+  font-size: clamp(29px, calc(1.80rem * var(--vscale)), 36px);
+}
+html[data-device="desktop"][data-orient="landscape"] .app {
+  max-width: 1380px;
+}
+html[data-device="desktop"][data-orient="landscape"] .jianpu-strip {
+  font-size: clamp(30px, calc(1.82rem * var(--vscale)), 38px);
+}
 html[data-device="tablet"] .chips,
-html[data-device="desktop"][data-orient="portrait"] .chips {
+html[data-device="desktop"] .chips {
   flex-wrap: wrap;
 }
 
