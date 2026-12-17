@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hymn-book-v40';
+const CACHE_NAME = 'hymn-book-v41';
 const IS_DEV_HOST =
   self.location.hostname === 'localhost' ||
   self.location.hostname === '127.0.0.1' ||
@@ -48,7 +48,7 @@ self.addEventListener('install', (event) => {
       return Promise.allSettled(
         ASSETS_TO_CACHE.map((url) => {
           if (url === HYMN_SONG_URL) {
-            return fetch(new Request(url, { cache: 'no-store', mode: 'cors' }))
+            return fetch(new Request(`${url}?refresh=${Date.now()}`, { cache: 'no-store', mode: 'cors' }))
               .then((res) => (res && res.ok ? cache.put(HYMN_SONG_URL, res) : null))
               .catch(() => null);
           }

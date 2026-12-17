@@ -425,6 +425,7 @@
 
     var sorted = sortedAll;
     var barDur = {};
+    var barOrigin = {};
     var barCum = {};
     var runB = 0;
     var firstBar = sortedAll[0].bar == null ? (exactBpb ? 0 : 1) : sortedAll[0].bar;
@@ -435,9 +436,11 @@
         barDur[b] = exactBpb;
       });
     } else {
-      /* match karaoke_2e2dcc4e.js buildBarMap: actual summed beats per bar */
+      /* match karaoke_2e2dcc4e.js buildBarMap: actual summed beats and origin beat per bar */
       sortedAll.forEach(function (n) {
         var b = (n.bar == null ? 1 : n.bar);
+        var nb = n.beat || 1;
+        if (barOrigin[b] == null || nb < barOrigin[b]) barOrigin[b] = nb;
         barDur[b] = (barDur[b] || 0) + (n.beats != null ? n.beats : 0);
       });
       if (nbars > 0) {
@@ -462,7 +465,8 @@
         return b0 * exactBpb + ((n.beat || 1) - 1);
       }
       var b = (n.bar == null ? 1 : n.bar);
-      return baseBeat + (barCum[b] || 0) + ((n.beat || 1) - 1) - (barCum[firstBar] || 0);
+      var orig = barOrigin[b] != null ? barOrigin[b] : 1;
+      return baseBeat + (barCum[b] || 0) + ((n.beat || 1) - orig) - (barCum[firstBar] || 0);
     }
     /* triplet middle-note marking (font glyph 'o' draws the -3- bracket) */
     var tripMid = {};
@@ -1556,7 +1560,7 @@
       s.src = src;
       s.async = true;
       s.onload = function () {
-        var loaded = (typeof hymnSong !== 'undefined' ? hymnSong : window.hymnSong) || null;
+        var loaded = (typeof hymnSong2 !== 'undefined' ? hymnSong2 : (typeof hymnSong !== 'undefined' ? hymnSong : window.hymnSong)) || null;
         if (!loaded || !loaded.length) {
           reject(new Error('hymnSong empty from ' + src));
           return;
@@ -1585,6 +1589,7 @@
     } catch (e) {}
     if (existing) return Promise.resolve(existing);
 
+    var remoteFreshUrl = REMOTE_HYMN_SONG_URL + '?refresh=' + Date.now();
     return readAccompanimentFromIDB().then(function (blob) {
       if (blob) {
         var blobUrl = URL.createObjectURL(blob);
@@ -1593,10 +1598,10 @@
           return loaded;
         }, function () {
           try { URL.revokeObjectURL(blobUrl); } catch (e) {}
-          return injectScript(REMOTE_HYMN_SONG_URL);
+          return injectScript(remoteFreshUrl);
         });
       }
-      return injectScript(REMOTE_HYMN_SONG_URL);
+      return injectScript(remoteFreshUrl);
     });
   }
 

@@ -461,25 +461,45 @@
 
     /* ---- cumulative bar timeline (using normalized melody notes) ---------- */
     function buildBarMap(notes) {
-      var sums = {};
+      var sums = {}, origin = {};
       (notes || []).forEach(function (n) {
         var b = n.bar == null ? 1 : n.bar;
+        var nb = n.beat || 1;
+        if (origin[b] == null || nb < origin[b]) origin[b] = nb;
         sums[b] = (sums[b] || 0) + (n.beats || 0);
       });
       var cum = {}, t = 0;
       Object.keys(sums).map(Number).sort(function (a, b) { return a - b; })
         .forEach(function (b) { cum[b] = t; t += sums[b]; });
-      return { cum: cum, total: t };
+      return { cum: cum, origin: origin, total: t };
     }
     var normMelody = normalizeMelodyNotes(score.melody, score.chords, score.time);
     var normChorus = normalizeMelodyNotes(score.melody_chorus, score.chords_chorus, score.time);
     var vMap = buildBarMap(normMelody);
     var cMap = buildBarMap(normChorus);
+    function barStartOf(isChorus, bar) {
+      var m = isChorus ? cMap : vMap;
+      return m.cum[bar] != null ? m.cum[bar] : (bar - 1) * bpb;
+    }
     function timeOf(isChorus, bar, beat) {
       var m = isChorus ? cMap : vMap;
       var c0 = m.cum[bar];
       if (c0 == null) c0 = (bar - 1) * bpb;
-      return c0 + (beat - 1);
+      var orig = m.origin[bar] != null ? m.origin[bar] : 1;
+      return c0 + (beat - orig);
+    }
+    function clampChordSpan(isChorus, c) {
+      var m = isChorus ? cMap : vMap;
+      var b = c.bar == null ? 1 : c.bar;
+      var barStart = barStartOf(isChorus, b);
+      var orig = m.origin[b] != null ? m.origin[b] : 1;
+      var rawPos = barStart + ((c.beat || 1) - orig);
+      var rawEnd = rawPos + (c.beats || 0);
+      if (rawEnd <= barStart + 0.001) return null;
+      if (rawPos < barStart) {
+        return { pos: barStart, beats: rawEnd - barStart };
+      }
+      return { pos: rawPos, beats: c.beats || 0 };
     }
 
     /* ---- expression layer (from the score's expr, computed from the text) */
@@ -695,7 +715,7 @@
        silently dropped every chorus note whenever the chorus bars were
        numbered continuously (16..26) - the chorus stopped singing. */
     function addMelody(baseBeat, firstBar, nbars, scale, notes, isChorus) {
-      var t0 = timeOf(isChorus, firstBar, 1);
+      var t0 = barStartOf(isChorus, firstBar);
       var seq = [];
       (notes || score.melody).forEach(function (n) {
         if (n.bar < firstBar || n.bar >= firstBar + nbars) return;
@@ -876,18 +896,21 @@
     introSegs.forEach(function (seg) {
       var segDur = (vMap.cum[seg.from + seg.bars] != null ? vMap.cum[seg.from + seg.bars] : vMap.total) - (vMap.cum[seg.from] || 0);
       addMelody(introOffset, seg.from, seg.bars, 0.92, score.melody, false);
+      var segT0 = barStartOf(false, seg.from);
       (score.melody || []).forEach(function (n) {
         if (n.rest || !(n.midi > 0)) return;
         if (n.bar < seg.from || n.bar >= seg.from + seg.bars) return;
-        var ms = introOffset + timeOf(false, n.bar, n.beat) - timeOf(false, seg.from, 1);
+        var ms = introOffset + timeOf(false, n.bar, n.beat) - segT0;
         curMelodyMap.push({ start: ms, end: ms + n.beats, midi: n.midi });
       });
       var segChords = (score.chords || []).filter(function (c) { return c.bar >= seg.from && c.bar < seg.from + seg.bars; });
       segChords.forEach(function (c, ci) {
+        var span = clampChordSpan(false, c);
+        if (!span) return;
         var nx = segChords[ci + 1];
         var nxr = nx ? chordOf(nx.symbol) : null;
-        addBlockChorale(introOffset + timeOf(false, c.bar, c.beat) - timeOf(false, seg.from, 1),
-              c.beats, c.symbol, 0.92, nxr ? nxr.root : null);
+        addBlockChorale(introOffset + span.pos - segT0,
+              span.beats, c.symbol, 0.92, nxr ? nxr.root : null);
       });
       introOffset += segDur;
     });
@@ -914,13 +937,15 @@
       buildMelodyMap(melodyNotes, isChorus, base, 0);
 
       chordList.forEach(function (c, ci) {
-        var pos = base + timeOf(isChorus, c.bar, c.beat);
+        var span = clampChordSpan(isChorus, c);
+        if (!span) return;
+        var pos = base + span.pos;
         if (accStyle === 'chorale') {
           var nx = chordList[ci + 1];
           var nxr = nx ? chordOf(nx.symbol) : null;
-          addBlockChorale(pos, c.beats, c.symbol, scale, nxr ? nxr.root : null);
+          addBlockChorale(pos, span.beats, c.symbol, scale, nxr ? nxr.root : null);
         } else {
-          addBlock(pos, c.beats, c.symbol, scale);
+          addBlock(pos, span.beats, c.symbol, scale);
         }
       });
       if (accStyle === 'chorale') addMelodyDoubles(scale);
@@ -936,9 +961,11 @@
       if (!isChorus && verseNo === verseCount - 1) {
         /* last verse: add the low octave the reference render uses */
         chordList.forEach(function (c) {
+          var span = clampChordSpan(false, c);
+          if (!span) return;
           var c2 = chordOf(c.symbol);
-          if (c2) add(base + timeOf(false, c.bar, c.beat), c2.root - 12,
-            Math.min(c.beats, 2) * 0.98, 0.18, -0.24, 'bass');
+          if (c2) add(base + span.pos, c2.root - 12,
+            Math.min(span.beats, 2) * 0.98, 0.18, -0.24, 'bass');
         });
       }
 
