@@ -426,6 +426,9 @@
     var sorted = sortedAll;
     var barDur = {};
     var barOrigin = {};
+    var barMaxEnd = {};
+    var barFirstSi = {};
+    var barLastSi = {};
     var barCum = {};
     var runB = 0;
     var firstBar = sortedAll[0].bar == null ? (exactBpb ? 0 : 1) : sortedAll[0].bar;
@@ -440,8 +443,14 @@
       sortedAll.forEach(function (n) {
         var b = (n.bar == null ? 1 : n.bar);
         var nb = n.beat || 1;
+        var nd = n.beats != null ? n.beats : 0;
         if (barOrigin[b] == null || nb < barOrigin[b]) barOrigin[b] = nb;
-        barDur[b] = (barDur[b] || 0) + (n.beats != null ? n.beats : 0);
+        if (barMaxEnd[b] == null || (nb + nd - 1) > barMaxEnd[b]) barMaxEnd[b] = nb + nd - 1;
+        if (n._si != null) {
+          if (barFirstSi[b] == null) barFirstSi[b] = n._si;
+          barLastSi[b] = n._si;
+        }
+        barDur[b] = (barDur[b] || 0) + nd;
       });
       if (nbars > 0) {
         sorted = sortedAll.filter(function (n) {
@@ -551,10 +560,71 @@
     var displayBars = exactBpb
       ? sortedBars
       : Object.keys(sorted.reduce(function (acc, n) { acc[n.bar == null ? 1 : n.bar] = true; return acc; }, {})).map(Number).sort(function (a, b) { return a - b; });
+    var nomBpb = exactBpb || (song && song.bpb) || (parseInt(String(sc.time || '4/4').split('/')[0], 10) || 4);
+    var segFullBar = nomBpb;
+    if (!exactBpb && sortedBars.length > 2) {
+      var durHist = {}, bestDurCnt = -1, bestDurVal = segFullBar;
+      for (var hbi = 1; hbi < sortedBars.length - 1; hbi++) {
+        var dq = Math.round((barDur[sortedBars[hbi]] || 0) * 4) / 4;
+        if (dq > 0) durHist[dq] = (durHist[dq] || 0) + 1;
+      }
+      Object.keys(durHist).forEach(function (dk) {
+        var dv = parseFloat(dk), dc = durHist[dk];
+        if (dc > bestDurCnt || (dc === bestDurCnt && dv > bestDurVal)) { bestDurCnt = dc; bestDurVal = dv; }
+      });
+      if (bestDurCnt > 0) segFullBar = bestDurVal;
+    }
+    /* 合併因換行而被資料拆成兩個相鄰 bar 編號的同一小節，避免中間多畫小節線並誤將後半段單獨縮排 */
+    var splitWithPrev = {};
+    if (!exactBpb && displayBars.length >= 2) {
+      var firstDispDur = barDur[displayBars[0]] || 0;
+      var lastDispDur = barDur[displayBars[displayBars.length - 1]] || 0;
+      var prevWasMerged = false;
+      for (var sbi = 1; sbi < displayBars.length; sbi++) {
+        if (prevWasMerged) { prevWasMerged = false; continue; }
+        var pb = displayBars[sbi - 1];
+        var cb = displayBars[sbi];
+        if (cb !== pb + 1) continue;
+        var pd = barDur[pb] || 0;
+        var cd = barDur[cb] || 0;
+        var po = barOrigin[pb] != null ? barOrigin[pb] : 1;
+        var co = barOrigin[cb] != null ? barOrigin[cb] : 1;
+        if (po > 1.05 || pd >= segFullBar - 0.05 || cd >= segFullBar - 0.05) continue;
+        if (Math.abs((pd + cd) - segFullBar) >= 0.08) continue;
+
+        /* 情況 1：後半保留原本小節內的接續拍號（如 3/4 拍 bar 5 為第 1-2 拍、bar 6 為第 3 拍） */
+        var pEnd = barMaxEnd[pb] || 0;
+        var cEnd = barMaxEnd[cb] || 0;
+        var isExactBeatCont = co > 1.05 &&
+          Math.abs((co - 1) - pEnd) < 0.08 &&
+          Math.abs(cEnd - segFullBar) < 0.08;
+
+        /* 情況 2：跨譜行後後半拍號重設為 1，且為段內孤立配對（符合跨行 _si 遞增或首尾弱起配對拍數） */
+        var isInterior = sbi > 1 && sbi < displayBars.length - 1;
+        var diffStaff = barLastSi[pb] != null && barFirstSi[cb] != null && barFirstSi[cb] > barLastSi[pb];
+        var pickupMatch = firstDispDur < segFullBar - 0.05 &&
+          Math.abs(firstDispDur - cd) < 0.08 &&
+          Math.abs(lastDispDur - pd) < 0.08;
+        var prevOk = (sbi - 2 === 0) || (barDur[displayBars[sbi - 2]] || 0) >= segFullBar - 0.05;
+        var nextOk = (sbi + 1 < displayBars.length) && (barDur[displayBars[sbi + 1]] || 0) >= segFullBar - 0.05;
+        var isBeat1Split = isInterior && co <= 1.05 && (diffStaff || pickupMatch) &&
+          prevOk && nextOk && Math.abs(segFullBar - nomBpb) < 0.05;
+
+        if (isExactBeatCont || isBeat1Split) {
+          splitWithPrev[cb] = pb;
+          prevWasMerged = true;
+        }
+      }
+    }
     displayBars.forEach(function (b, bi) {
-      var barKey = segId + '_' + b;
       var barStartB = exactBpb ? (b * exactBpb) : (baseBeat + (barCum[b] || 0) - (barCum[firstBar] || 0));
       var barEndB = exactBpb ? ((b + 1) * exactBpb) : (barStartB + (barDur[b] || 0));
+      var mergedParent = splitWithPrev[b];
+      if (mergedParent != null && barsMeta[segId + '_' + mergedParent]) {
+        barsMeta[segId + '_' + mergedParent].endPx = barEndB * pxPerBeat;
+        return;
+      }
+      var barKey = segId + '_' + b;
       barsMeta[barKey] = {
         startPx: barStartB * pxPerBeat,
         endPx: barEndB * pxPerBeat,
@@ -562,14 +632,17 @@
       };
     });
     for (var bi = 1; bi < displayBars.length; bi++) {
-      var blBeat = exactBpb ? (displayBars[bi] * exactBpb) : (baseBeat + (barCum[displayBars[bi]] || 0) - (barCum[firstBar] || 0));
+      var db = displayBars[bi];
+      if (splitWithPrev[db] != null) continue;
+      var blBeat = exactBpb ? (db * exactBpb) : (baseBeat + (barCum[db] || 0) - (barCum[firstBar] || 0));
       h += '<span class="dn barline" style="left:' + (blBeat * pxPerBeat).toFixed(1) + 'px">\u2019</span>';
     }
     var segStarts = sorted.map(function (n) { return noteAbsBeat(n); });
     var chronoStarts = segStarts.slice().sort(function (a, b) { return a - b; });
     sorted.forEach(function (n, i) {
       var nb = (n.bar == null ? (exactBpb ? 0 : 1) : n.bar);
-      var barKey = segId + '_' + nb;
+      var effBar = splitWithPrev[nb] != null ? splitWithPrev[nb] : nb;
+      var barKey = segId + '_' + effBar;
       var absStartB = segStarts[i];
       var leftPx = absStartB * pxPerBeat;
       var nextStartB = secEndBeat;
@@ -615,22 +688,9 @@
     var endBarBeat = exactBpb
       ? (secEndBeat != null ? secEndBeat : ((segLastBar + 1) * exactBpb))
       : (baseBeat + (barCum[segLastBar] || 0) + (barDur[segLastBar] || 0) - (barCum[firstBar] || 0));
-    var segFullBar = exactBpb || (song && song.bpb) || (parseInt(String(sc.time || '4/4').split('/')[0], 10) || 4);
-    if (!exactBpb && sortedBars.length > 2) {
-      var durHist = {}, bestDurCnt = -1, bestDurVal = segFullBar;
-      for (var hbi = 1; hbi < sortedBars.length - 1; hbi++) {
-        var dq = Math.round((barDur[sortedBars[hbi]] || 0) * 4) / 4;
-        if (dq > 0) durHist[dq] = (durHist[dq] || 0) + 1;
-      }
-      Object.keys(durHist).forEach(function (dk) {
-        var dv = parseFloat(dk), dc = durHist[dk];
-        if (dc > bestDurCnt || (dc === bestDurCnt && dv > bestDurVal)) { bestDurCnt = dc; bestDurVal = dv; }
-      });
-      if (bestDurCnt > 0) segFullBar = bestDurVal;
-    }
     var lastBarDur = exactBpb
       ? (endBarBeat - (segLastBar * exactBpb))
-      : (barDur[segLastBar] || 0);
+      : ((barDur[segLastBar] || 0) + (splitWithPrev[segLastBar] != null ? (barDur[splitWithPrev[segLastBar]] || 0) : 0));
     var isLastBarComplete = lastBarDur >= segFullBar - 0.05;
     if (isLastVocal) {
       h += '<span class="dn barline" style="left:' + (endBarBeat * pxPerBeat).toFixed(1) + 'px">//</span>';
@@ -786,12 +846,10 @@
       }
     });
   }
-  function jpBuildFullTrack(u, sc, W, stripFs) {
+  function jpBuildFullTrack(u, sc, W) {
+    var spb = (song && song.spb) || 0.75;
     var bpb = (song && song.bpb) || (parseInt(String(sc.time || '4/4').split('/')[0], 10) || 4);
-    var fs = stripFs || 30;
-    var unitsPerBar = Math.max(2, bpb / u);
-    var pxPerUnit = Math.max(fs * 1.15, Math.min(fs * 1.55, W / (unitsPerBar * 3.0)));
-    var pxPerBeat = pxPerUnit / u;
+    var pxPerBeat = spb * W / 5.0;
     var sections = (song && song.sections) || [];
     var html = '', notesMeta = [], barsMeta = {}, noteOffset = 0, segId = 0;
 
@@ -885,13 +943,11 @@
     var denom = parseInt(String(sc.time || '4/4').split('/')[1], 10) || 4;
     var u = 4 / denom;
     var W = strip.clientWidth;
-    if (!W) return;
-    var stripFs = parseFloat(getComputedStyle(strip).fontSize) || 30;
-    var trackKey = (song.duration || 0).toFixed(2) + '|' + ((sc.melody && sc.melody.length) || 0) + '|' + ((sc.melody_chorus && sc.melody_chorus.length) || 0) + '|' + stripFs.toFixed(1);
+    var trackKey = (song.duration || 0).toFixed(2) + '|' + ((sc.melody && sc.melody.length) || 0) + '|' + ((sc.melody_chorus && sc.melody_chorus.length) || 0);
     if (jpState.trackKey !== trackKey || jpState.W !== W) {
       jpState.trackKey = trackKey;
       jpState.W = W;
-      var built = jpBuildFullTrack(u, sc, W, stripFs);
+      var built = jpBuildFullTrack(u, sc, W);
       jpState.notesMeta = built.notesMeta;
       jpState.barsMeta = built.barsMeta;
       jpState.pxPerBeat = built.pxPerBeat;
@@ -909,8 +965,7 @@
       jpState.dashCur = -2;
     }
     var spb = song.spb || 0.75;
-    var anchorX = W * 0.25;
-    var tx = anchorX - beat * (jpState.pxPerBeat || 40);
+    var tx = (1.6 - beat * spb) / 5.0 * W;
     track.style.transform = 'translateX(' + tx.toFixed(1) + 'px)';
 
     var leadSec = (transport && transport.playing) ? Math.min(0.30, spb * 0.45) : 0;
