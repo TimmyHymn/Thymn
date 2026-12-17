@@ -1,76 +1,152 @@
-const CACHE_NAME = 'v2629'; // 使用新版本號來強制更新緩存
-const CACHE_FILES = [
-    '/Thymn/H1.html',
-    '/Thymn/manifest.json',
-    '/Thymn/icon-192x192.png',
-    '/Thymn/icon-512x512.png'
+const CACHE_NAME = 'hymn-book-v47';
+const IS_DEV_HOST =
+  self.location.hostname === 'localhost' ||
+  self.location.hostname === '127.0.0.1' ||
+  self.location.hostname.endsWith('.run.app') ||
+  self.location.hostname.includes('webcontainer');
+const HYMN_SONG_URL = 'https://timmyhymn.github.io/Thymn/hymnSong.js';
+const ASSETS_TO_CACHE = [
+  'https://timmyhymn.github.io/Thymn/HYMN30/',
+  'https://timmyhymn.github.io/Thymn/HYMN30/index.html',
+  'https://timmyhymn.github.io/Thymn/HYMN30/manifest.json',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/index-798aNgE6.js',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/index-BtE9ILPN.css',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/index_bc2d7201.html',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/style_30585ef1.css',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/app_6d927625.js',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/karaoke_2e2dcc4e.js',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/samples/piano_32.mp3',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/samples/piano_36.mp3',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/samples/piano_40.mp3',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/samples/piano_44.mp3',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/samples/piano_48.mp3',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/samples/piano_52.mp3',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/samples/piano_56.mp3',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/samples/piano_60.mp3',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/samples/piano_64.mp3',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/samples/piano_68.mp3',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/samples/piano_72.mp3',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/samples/piano_76.mp3',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/samples/piano_80.mp3',
+  'https://timmyhymn.github.io/Thymn/HYMN30/assets/aistudio/samples/piano_84.mp3',
+  'https://timmyhymn.github.io/Thymn/Bpm.ttf',
+  'https://timmyhymn.github.io/Thymn/JianPu.ttf',
+  'https://timmyhymn.github.io/Thymn/TimmyS192.png',
+  'https://timmyhymn.github.io/Thymn/TimmyS512.png',
+  'https://timmyhymn.github.io/Thymn/hymns.js',
+  HYMN_SONG_URL
 ];
 
-// 安裝事件
-self.addEventListener('install', event => {
-    self.skipWaiting(); // 新版本的 Service Worker 安裝後立即接管控制
-    event.waitUntil(
-        caches.open(CACHE_NAME).then(cache => {
-            console.log('Opening cache:', CACHE_NAME);
-            return cache.addAll(CACHE_FILES);
+// Install event - install assets including remote hymnSong.js on user device for offline use
+self.addEventListener('install', (event) => {
+  if (IS_DEV_HOST) {
+    self.skipWaiting();
+    return;
+  }
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => {
+      return Promise.allSettled(
+        ASSETS_TO_CACHE.map((url) => {
+          if (url === HYMN_SONG_URL) {
+            return fetch(new Request(`${url}?refresh=${Date.now()}`, { cache: 'no-store', mode: 'cors' }))
+              .then((res) => (res && res.ok ? cache.put(HYMN_SONG_URL, res) : null))
+              .catch(() => null);
+          }
+          return cache.add(url).catch(() => null);
         })
-    );
-    console.log('Service Worker installed');
+      );
+    })
+  );
+  self.skipWaiting();
 });
 
-// 激活事件
-self.addEventListener('activate', event => {
-    const cacheWhitelist = [CACHE_NAME]; // 只保留當前版本的快取
-    event.waitUntil(
-        caches.keys().then(cacheNames => {
-            console.log('All cache names:', cacheNames);
-            return Promise.all(
-                cacheNames.map(cacheName => {
-                    if (!cacheWhitelist.includes(cacheName)) {
-                        console.log(`Deleting outdated cache: ${cacheName}`);
-                        return caches.delete(cacheName); // 刪除舊版本的快取
-                    }
-                })
-            ).then(() => {
-                // 檢查並刪除特定文件
-                caches.open(CACHE_NAME).then(cache => {
-                    cache.delete('/Thymn/hymns.js').then(deleted => {
-                        if (deleted) console.log('Deleted hymns.js from cache');
-                    });
-                    cache.delete('/Thymn/replacedata.js').then(deleted => {
-                        if (deleted) console.log('Deleted replacedata.js from cache');
-                    });
-                });
-            });
+// Activate event - cleanup old caches
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((cacheNames) => {
+      return Promise.all(
+        cacheNames.map((cache) => {
+          if (cache !== CACHE_NAME) {
+            return caches.delete(cache);
+          }
         })
-    );
-    self.clients.claim(); // 新版本的 Service Worker 激活後立即控制所有客戶端
-    console.log('Service Worker activated');
+      );
+    })
+  );
+  return self.clients.claim();
 });
 
-// 抓取事件
-self.addEventListener('fetch', event => {
+// Fetch event - Cache-first for installed hymnSong.js (unless ?refresh=), Network-first for everything else
+self.addEventListener('fetch', (event) => {
+  if (IS_DEV_HOST) return;
+  if (event.request.method !== 'GET') return;
+  if (event.request.cache === 'only-if-cached' && event.request.mode !== 'same-origin') return;
+
+  const reqUrl = new URL(event.request.url);
+  // Skip Vite dev server internal requests so HMR/module loading is never intercepted
+  if (
+    reqUrl.origin === self.location.origin &&
+    (reqUrl.pathname.includes('/@vite/') ||
+      reqUrl.pathname.includes('/@react-refresh') ||
+      reqUrl.pathname.includes('/src/') ||
+      reqUrl.pathname.includes('/node_modules/'))
+  ) {
+    return;
+  }
+
+  const cleanUrl = event.request.url.split('?')[0];
+
+  if (cleanUrl === HYMN_SONG_URL) {
+    const forceRefresh = reqUrl.searchParams.has('refresh');
     event.respondWith(
-        caches.match(event.request).then(response => {
-            if (response) {
-                console.log(`Serving from cache: ${event.request.url}`);
-            } else {
-                console.log(`Fetching from network: ${event.request.url}`);
+      (forceRefresh
+        ? Promise.resolve(null)
+        : caches.open(CACHE_NAME).then((cache) => cache.match(HYMN_SONG_URL))
+            .then((hit) => hit || caches.match(HYMN_SONG_URL))
+      ).then((cached) => {
+        if (cached) return cached;
+        const netReq = forceRefresh
+          ? new Request(event.request.url, { cache: 'no-store', mode: 'cors' })
+          : event.request;
+        return fetch(netReq)
+          .then(async (response) => {
+            if (response && response.ok) {
+              const resClone = response.clone();
+              const cache = await caches.open(CACHE_NAME);
+              await cache.put(HYMN_SONG_URL, resClone);
             }
-            return response || fetch(event.request).then(fetchResponse => {
-                return caches.open(CACHE_NAME).then(cache => {
-                    console.log(`Caching new resource: ${event.request.url}`);
-                    // 儲存新的快取
-                    cache.put(event.request, fetchResponse.clone());
-                    return fetchResponse;
-                });
-            });
-        }).catch(() => {
-            // 如果網絡失敗，返回預設的緩存頁面
-            return caches.match('/Thymn/H1.html');
-        })
+            return response;
+          })
+          .catch(async () => {
+            const fallback = await caches.match(HYMN_SONG_URL);
+            return fallback || Response.error();
+          });
+      })
     );
-    console.log('Fetching:', event.request.url);
+    return;
+  }
+
+  const isExternalAsset = ASSETS_TO_CACHE.some(asset => asset.startsWith('http') && event.request.url.includes(asset));
+  const isLocalAsset = reqUrl.origin === self.location.origin;
+
+  if (!isLocalAsset && !isExternalAsset) return;
+
+  const fetchInit = isLocalAsset ? { cache: 'no-store' } : undefined;
+
+  event.respondWith(
+    fetch(event.request, fetchInit)
+      .then((response) => {
+        if (response && response.ok) {
+          const resClone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => {
+            cache.put(cleanUrl, resClone);
+          });
+        }
+        return response;
+      })
+      .catch(async () => {
+        const cached = await caches.match(event.request, { ignoreSearch: true });
+        return cached || Response.error();
+      })
+  );
 });
-
-

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light only" />
+    <title>召會詩歌本III</title>
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#4f46e5">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="apple-touch-icon" href="https://timmyhymn.github.io/Thymn/TimmyS192.png">
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          const host = window.location.hostname;
+          const isDevPreview =
+            host === 'localhost' ||
+            host === '127.0.0.1' ||
+            host.endsWith('.run.app') ||
+            host.includes('webcontainer');
+
+          if (isDevPreview) {
+            const hadController = !!navigator.serviceWorker.controller;
+            Promise.all([
+              navigator.serviceWorker.getRegistrations()
+                .then(regs => Promise.all(regs.map(reg => reg.unregister().catch(() => false))))
+                .catch(() => []),
+              ('caches' in window
+                ? caches.keys()
+                    .then(keys => Promise.all(keys.map(k => caches.delete(k).catch(() => false))))
+                    .catch(() => [])
+                : Promise.resolve())
+            ]).then(() => {
+              if (hadController && !sessionStorage.getItem('sw_dev_cleaned')) {
+                sessionStorage.setItem('sw_dev_cleaned', '1');
+                window.location.reload();
+              } else {
+                sessionStorage.removeItem('sw_dev_cleaned');
+              }
+            });
+            return;
+          }
+
+          const hadController = !!navigator.serviceWorker.controller;
+          let reloading = false;
+          navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (!hadController || reloading) return;
+            reloading = true;
+            window.location.reload();
+          });
+          navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' })
+            .then(reg => {
+              console.log('Service Worker registered');
+              reg.update().catch(() => {});
+            })
+            .catch(err => console.log('Service Worker registration failed: ', err));
+        });
+      }
+    </script>
+    <script type="module" crossorigin src="./assets/index-BAt1Wt0r.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-mRwKbzmJ.css">
+  </head>
+  <body>
+    <div id="root">
+      <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; font-family: sans-serif; text-align: center; padding: 20px;">
+        <h2 style="color: #4f46e5;">載入中...</h2>
+        <p style="color: #666; font-size: 14px;">如果畫面長時間空白，請確認您的瀏覽器版本是否過舊，或嘗試關閉「私密瀏覽」模式。</p>
+      </div>
+    </div>
+  </body>
+</html>
+
