@@ -169,17 +169,15 @@
         repeatLateCount++;
       }
     }
+    var pickupSumMatch = firstSpan.minBeat <= 1.05 && firstSpan.sumBeats <= fullBar * 0.5 + 0.05 &&
+      lastSpan.maxEnd < fullBar - 0.05 && Math.abs((firstSpan.sumBeats + lastSpan.maxEnd) - fullBar) <= 0.6;
+    var pickupPitchedMatch = firstSpan.minBeat <= 1.05 && firstSpan.pitchedSum <= fullBar * 0.5 + 0.05 &&
+      lastSpan.pitchedMaxEnd < fullBar - 0.05 && Math.abs((firstSpan.pitchedSum + lastSpan.pitchedMaxEnd) - fullBar) <= 0.6;
     var isOpeningPickupBar0 =
       (firstSpan.minBeat > 1.05 && !(repeatLateCount >= 2 && lastSpan.maxEnd >= fullBar - 0.05)) ||
       (bars[0] === 0 && firstSpan.sumBeats < fullBar - 0.05) ||
-      (firstSpan.minBeat <= 1.05 && firstSpan.pitchedSum <= fullBar * 0.5 + 0.05 &&
-        lastSpan.pitchedMaxEnd < fullBar - 0.05 && Math.abs((firstSpan.pitchedSum + lastSpan.pitchedMaxEnd) - fullBar) <= 0.6) ||
-      /* 首小節短、後小節完整：典型開頭弱拍（末小節含資料休止時互補法失效，改看鄰小節） */
-      (firstSpan.minBeat <= 1.05 && firstSpan.sumBeats < fullBar - 0.05 && bars.length > 1 &&
-        (function () {
-          var nbSpan = barSpan(bars[1]);
-          return nbSpan.minBeat <= 1.05 && nbSpan.sumBeats >= fullBar - 0.05;
-        })());
+      pickupSumMatch ||
+      pickupPitchedMatch;
     var isPickupSong = isOpeningPickupBar0 && lastSpan.pitchedMaxEnd < fullBar - 0.05;
 
     var out = [];
@@ -734,7 +732,8 @@
         if (n.rest || !(n.midi > 0)) return;   /* rests are silence, never a pitch */
         seq.push({
           pos: baseBeat + timeOf(isChorus, n.bar, n.beat) - t0,
-          midi: n.midi, beats: n.beats, lyric: (n.lyric == null ? null : n.lyric)
+          midi: n.midi, beats: n.beats, lyric: (n.lyric == null ? null : n.lyric),
+          slur: n.slur ? 1 : 0
         });
       });
       seq.sort(function (a, b) { return a.pos - b.pos; });
@@ -747,7 +746,8 @@
         while (j + 1 < seq.length) {
           var nx = seq[j + 1];
           var endCur = seq[j].pos + seq[j].beats;
-          if (nx.midi === cur.midi && nx.lyric != null && nx.lyric === cur.lyric &&
+          var sameTied = (nx.lyric != null && nx.lyric === cur.lyric) || (nx.lyric == null && nx.slur === 1);
+          if (nx.midi === cur.midi && sameTied &&
               Math.abs(nx.pos - endCur) < 0.05) {
             total = (nx.pos + nx.beats) - cur.pos;
             j++;
@@ -802,8 +802,17 @@
          re-mapped the row's cells when the stanza is longer/shorter than
          verse 1): use it directly - every character gets its exact note */
       if (align && align.length === k) {
+        var lastAlign = null;
         melodyNotes.forEach(function (nt, i) {
-          if (align[i] == null || align[i] >= n) return;
+          if (nt.rest) { lastAlign = null; return; }
+          if (align[i] == null || align[i] >= n) {
+            if (nt.slur === 1 && lastAlign != null && lastAlign < n) {
+              var sTiedA = span(nt);
+              put(lastAlign, sTiedA.start, sTiedA.end);
+            }
+            return;
+          }
+          lastAlign = align[i];
           var s = span(nt);
           put(align[i], s.start, s.end);
         });
@@ -824,8 +833,17 @@
       var allValid = nClaims === n && maxL === n - 1;
       if (allValid) {
         /* exact per-character timing from the score */
+        var lastLyr = null;
         melodyNotes.forEach(function (nt, i) {
-          if (lyrics[i] == null) return;
+          if (nt.rest) { lastLyr = null; return; }
+          if (lyrics[i] == null) {
+            if (nt.slur === 1 && lastLyr != null) {
+              var sTied = span(nt);
+              put(lastLyr, sTied.start, sTied.end);
+            }
+            return;
+          }
+          lastLyr = lyrics[i];
           var s = span(nt);
           put(lyrics[i], s.start, s.end);
         });
@@ -2010,28 +2028,15 @@
     }
 
     var events = this.song.events;
-    /* 段落顏色：主歌／副歌＝原有多色（旋律金、低音藍、和弦紫）；
-       前奏／間奏／尾奏＝紫色（一眼知道還沒開唱） */
-    var selfRoll = this;
-    function secTypeOf(b) {
-      try { return selfRoll.song.sectionAt(b).type; }
-      catch (e) { return 'verse'; }
-    }
+    /* 整首只顯示金色主旋律橫條，隱藏所有伴奏和弦／低音橫條 */
     for (var k = 0; k < events.length; k++) {
       var e = events[k];
       if (e.t + e.dur < t0) continue;
       if (e.t > t1) break;
+      if (e.kind !== 'melody') continue;
       var x0 = x(e.t), x1 = x(e.t + e.dur);
       var yy = y(e.midi);
-      var sec = secTypeOf(e.beat);
-      var col;
-      if (sec === 'intro' || sec === 'interlude' || sec === 'outro') {
-        col = '167,139,250';
-      } else {
-        col = e.kind === 'melody' ? '255,207,110'
-          : e.kind === 'bass' ? '45,212,191' : '150,140,255';
-      }
-      c.fillStyle = 'rgba(' + col + ',' + (e.t <= t ? 0.9 : 0.42) + ')';
+      c.fillStyle = 'rgba(255,207,110,' + (e.t <= t ? 0.9 : 0.42) + ')';
       c.fillRect(x0, yy - 0.8, Math.max(2, x1 - x0), 1.6);
     }
 

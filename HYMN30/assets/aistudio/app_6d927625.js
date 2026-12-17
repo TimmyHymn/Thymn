@@ -495,15 +495,14 @@
         var whole = Math.floor(r + 1e-6), frac = r - whole;
         if (whole >= 2) dashes = whole - 1;
         if (Math.abs(frac - 0.5) < 0.03) { if (whole === 1) aug = true; else halfDash = true; }
-        else if (Math.abs(frac - 0.75) < 0.03) { ul = 'x'; halfDash = true; }
+        else if (Math.abs(frac - 0.75) < 0.03) { if (whole === 1) aug = true; halfDash = true; }
         else if (Math.abs(frac - 0.25) < 0.03) { halfDash = true; }
       }
       return { ul: ul, aug: aug, dashes: dashes, halfDash: halfDash };
     }
-    var hasSlurField = sorted.some(function (n) { return !n.rest && ('slur' in n); });
     function isCont(n, prev) {
       if (n.rest) return false;
-      if (hasSlurField) return n.slur === 1;
+      if (n.slur === 1) return true;
       return !!(prev && !prev.rest && n.syllable == null && n.lyric != null && n.lyric === prev.lyric);
     }
     var noteCells = sorted.map(function (n) {
@@ -612,12 +611,30 @@
         h += '<span class="' + extraCls + '" data-dash="' + globalIdx + '" data-jpbar="' + barKey + '" data-left="' + cellLeftStr + '" data-start="' + cellStartBeat.toFixed(4) + '" data-end="' + cellEndBeat.toFixed(4) + '" style="left:' + cellLeftStr + 'px">' + cell.txt + '</span>';
       });
     });
+    var segLastBar = displayBars[displayBars.length - 1];
     var endBarBeat = exactBpb
-      ? (secEndBeat != null ? secEndBeat : ((displayBars[displayBars.length - 1] + 1) * exactBpb))
-      : (baseBeat + (barCum[displayBars[displayBars.length - 1]] || 0) + (barDur[displayBars[displayBars.length - 1]] || 0) - (barCum[firstBar] || 0));
+      ? (secEndBeat != null ? secEndBeat : ((segLastBar + 1) * exactBpb))
+      : (baseBeat + (barCum[segLastBar] || 0) + (barDur[segLastBar] || 0) - (barCum[firstBar] || 0));
+    var segFullBar = exactBpb || (song && song.bpb) || (parseInt(String(sc.time || '4/4').split('/')[0], 10) || 4);
+    if (!exactBpb && sortedBars.length > 2) {
+      var durHist = {}, bestDurCnt = -1, bestDurVal = segFullBar;
+      for (var hbi = 1; hbi < sortedBars.length - 1; hbi++) {
+        var dq = Math.round((barDur[sortedBars[hbi]] || 0) * 4) / 4;
+        if (dq > 0) durHist[dq] = (durHist[dq] || 0) + 1;
+      }
+      Object.keys(durHist).forEach(function (dk) {
+        var dv = parseFloat(dk), dc = durHist[dk];
+        if (dc > bestDurCnt || (dc === bestDurCnt && dv > bestDurVal)) { bestDurCnt = dc; bestDurVal = dv; }
+      });
+      if (bestDurCnt > 0) segFullBar = bestDurVal;
+    }
+    var lastBarDur = exactBpb
+      ? (endBarBeat - (segLastBar * exactBpb))
+      : (barDur[segLastBar] || 0);
+    var isLastBarComplete = lastBarDur >= segFullBar - 0.05;
     if (isLastVocal) {
       h += '<span class="dn barline" style="left:' + (endBarBeat * pxPerBeat).toFixed(1) + 'px">//</span>';
-    } else {
+    } else if (isLastBarComplete) {
       h += '<span class="dn barline" style="left:' + (endBarBeat * pxPerBeat).toFixed(1) + 'px">\u2019</span>';
     }
     return { html: h, notesMeta: notesMeta, barsMeta: barsMeta, nextOffset: noteOffset + sorted.length };
@@ -769,10 +786,12 @@
       }
     });
   }
-  function jpBuildFullTrack(u, sc, W) {
-    var spb = (song && song.spb) || 0.75;
+  function jpBuildFullTrack(u, sc, W, stripFs) {
     var bpb = (song && song.bpb) || (parseInt(String(sc.time || '4/4').split('/')[0], 10) || 4);
-    var pxPerBeat = spb * W / 5.0;
+    var fs = stripFs || 30;
+    var unitsPerBar = Math.max(2, bpb / u);
+    var pxPerUnit = Math.max(fs * 1.15, Math.min(fs * 1.55, W / (unitsPerBar * 3.0)));
+    var pxPerBeat = pxPerUnit / u;
     var sections = (song && song.sections) || [];
     var html = '', notesMeta = [], barsMeta = {}, noteOffset = 0, segId = 0;
 
@@ -866,11 +885,13 @@
     var denom = parseInt(String(sc.time || '4/4').split('/')[1], 10) || 4;
     var u = 4 / denom;
     var W = strip.clientWidth;
-    var trackKey = (song.duration || 0).toFixed(2) + '|' + ((sc.melody && sc.melody.length) || 0) + '|' + ((sc.melody_chorus && sc.melody_chorus.length) || 0);
+    if (!W) return;
+    var stripFs = parseFloat(getComputedStyle(strip).fontSize) || 30;
+    var trackKey = (song.duration || 0).toFixed(2) + '|' + ((sc.melody && sc.melody.length) || 0) + '|' + ((sc.melody_chorus && sc.melody_chorus.length) || 0) + '|' + stripFs.toFixed(1);
     if (jpState.trackKey !== trackKey || jpState.W !== W) {
       jpState.trackKey = trackKey;
       jpState.W = W;
-      var built = jpBuildFullTrack(u, sc, W);
+      var built = jpBuildFullTrack(u, sc, W, stripFs);
       jpState.notesMeta = built.notesMeta;
       jpState.barsMeta = built.barsMeta;
       jpState.pxPerBeat = built.pxPerBeat;
@@ -888,7 +909,8 @@
       jpState.dashCur = -2;
     }
     var spb = song.spb || 0.75;
-    var tx = (1.6 - beat * spb) / 5.0 * W;
+    var anchorX = W * 0.25;
+    var tx = anchorX - beat * (jpState.pxPerBeat || 40);
     track.style.transform = 'translateX(' + tx.toFixed(1) + 'px)';
 
     var leadSec = (transport && transport.playing) ? Math.min(0.30, spb * 0.45) : 0;
