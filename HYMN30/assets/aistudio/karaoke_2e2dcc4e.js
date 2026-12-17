@@ -145,12 +145,17 @@
     function barSpan(b) {
       var arr = byBar[b];
       var minBeat = arr[0].beat || 1, maxEnd = 0, sumBeats = 0;
+      var pitchedMaxEnd = 0, pitchedSum = 0;
       for (var i = 0; i < arr.length; i++) {
         var e = (arr[i].beat || 1) + (arr[i].beats || 0) - 1;
         if (e > maxEnd) maxEnd = e;
         sumBeats += (arr[i].beats || 0);
+        if (!arr[i].rest && arr[i].midi > 0) {
+          if (e > pitchedMaxEnd) pitchedMaxEnd = e;
+          pitchedSum += (arr[i].beats || 0);
+        }
       }
-      return { minBeat: minBeat, maxEnd: maxEnd, sumBeats: sumBeats };
+      return { minBeat: minBeat, maxEnd: maxEnd, sumBeats: sumBeats, pitchedMaxEnd: pitchedMaxEnd, pitchedSum: pitchedSum };
     }
 
     var firstSpan = barSpan(bars[0]);
@@ -167,9 +172,9 @@
     var isOpeningPickupBar0 =
       (firstSpan.minBeat > 1.05 && !(repeatLateCount >= 2 && lastSpan.maxEnd >= fullBar - 0.05)) ||
       (bars[0] === 0 && firstSpan.sumBeats < fullBar - 0.05) ||
-      (firstSpan.minBeat <= 1.05 && firstSpan.sumBeats <= fullBar * 0.5 + 0.05 &&
-        lastSpan.maxEnd < fullBar - 0.05 && Math.abs((firstSpan.sumBeats + lastSpan.maxEnd) - fullBar) <= 0.6);
-    var isPickupSong = isOpeningPickupBar0 && lastSpan.maxEnd < fullBar - 0.05;
+      (firstSpan.minBeat <= 1.05 && firstSpan.pitchedSum <= fullBar * 0.5 + 0.05 &&
+        lastSpan.pitchedMaxEnd < fullBar - 0.05 && Math.abs((firstSpan.pitchedSum + lastSpan.pitchedMaxEnd) - fullBar) <= 0.6);
+    var isPickupSong = isOpeningPickupBar0 && lastSpan.pitchedMaxEnd < fullBar - 0.05;
 
     var out = [];
     for (var bi = 0; bi < bars.length; bi++) {
@@ -620,7 +625,7 @@
       }
     }
 
-    function addBlockChorale(beat, beats, symbol, scale, nextRoot) {
+    function addBlockChorale(beat, beats, symbol, scale, nextRoot, phaseBase) {
       scale = scale == null ? 1 : scale;
       var c = chordOf(symbol);
       if (!c) return;
@@ -631,7 +636,8 @@
       while (b < beats - 0.001) {
         var stepDur = Math.min(1, beats - b);
         var tBeat = beat + b;
-        var barPhase = ((tBeat % bpb) + bpb) % bpb;
+        var pb0 = phaseBase != null ? phaseBase : (curMelodyBase || 0);
+        var barPhase = (((tBeat - pb0) % bpb) + bpb) % bpb;
         var is1 = barPhase < 0.1 || Math.abs(barPhase - bpb) < 0.1;
         var is3 = Math.abs(bpb - 4) < 0.1 && Math.abs(barPhase - 2) < 0.1;
         var strong = is1 || is3;
@@ -1000,7 +1006,8 @@
 
       if (k < form.length - 1 && interludeBars > 0) {
         /* 間奏：和弦塊走管風琴，上方再疊一條長笛琶音 */
-        (accStyle === 'chorale' ? addBlockChorale : addBlock)(beat, interludeBars * bpb, tonic, 0.9, null);
+        if (accStyle === 'chorale') addBlockChorale(beat, interludeBars * bpb, tonic, 0.9, null, beat);
+        else addBlock(beat, interludeBars * bpb, tonic, 0.9);
         sections.push({
           type: 'interlude', start: beat, end: beat + interludeBars * bpb,
           prevSlot: slot, nextSlot: -1, next: -1, prev: isChorus ? -1 : verseNo - 1
@@ -1044,7 +1051,7 @@
       var domSeg = domBeats * 1.3;
       var tonSeg = (outroBeats - domBeats) * 1.7;
       var tCh = chordOf(tonicFinal);
-      addBlockChorale(outroStart, domSeg, domSymbol, 0.72, tCh ? tCh.root : null);
+      addBlockChorale(outroStart, domSeg, domSymbol, 0.72, tCh ? tCh.root : null, outroStart);
       addFinal(outroStart + domSeg, tonSeg, tonicFinal, 0.88);
       if (finMidi) add(outroStart + domSeg, finMidi, tonSeg * 0.98, melodyVel(tonSeg, 0.72), 0, 'melody');
       outroBeats = domSeg + tonSeg;
