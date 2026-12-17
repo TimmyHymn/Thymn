@@ -173,7 +173,13 @@
       (firstSpan.minBeat > 1.05 && !(repeatLateCount >= 2 && lastSpan.maxEnd >= fullBar - 0.05)) ||
       (bars[0] === 0 && firstSpan.sumBeats < fullBar - 0.05) ||
       (firstSpan.minBeat <= 1.05 && firstSpan.pitchedSum <= fullBar * 0.5 + 0.05 &&
-        lastSpan.pitchedMaxEnd < fullBar - 0.05 && Math.abs((firstSpan.pitchedSum + lastSpan.pitchedMaxEnd) - fullBar) <= 0.6);
+        lastSpan.pitchedMaxEnd < fullBar - 0.05 && Math.abs((firstSpan.pitchedSum + lastSpan.pitchedMaxEnd) - fullBar) <= 0.6) ||
+      /* 首小節短、後小節完整：典型開頭弱拍（末小節含資料休止時互補法失效，改看鄰小節） */
+      (firstSpan.minBeat <= 1.05 && firstSpan.sumBeats < fullBar - 0.05 && bars.length > 1 &&
+        (function () {
+          var nbSpan = barSpan(bars[1]);
+          return nbSpan.minBeat <= 1.05 && nbSpan.sumBeats >= fullBar - 0.05;
+        })());
     var isPickupSong = isOpeningPickupBar0 && lastSpan.pitchedMaxEnd < fullBar - 0.05;
 
     var out = [];
