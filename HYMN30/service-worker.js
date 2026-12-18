@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hymn-book-v50';
+const CACHE_NAME = 'hymn-book-v53';
 const IS_DEV_HOST =
   self.location.hostname === 'localhost' ||
   self.location.hostname === '127.0.0.1' ||

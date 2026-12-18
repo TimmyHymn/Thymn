@@ -90,6 +90,16 @@ h1 {
   line-height: 1.35;
   white-space: nowrap;
 }
+.meta #metaBpm,
+.meta #metaKey {
+  cursor: pointer;
+}
+.meta #metaBpm.is-modified,
+.meta #metaKey.is-modified {
+  color: var(--amber);
+  border-color: rgba(255, 212, 121, 0.45);
+  background: rgba(255, 212, 121, 0.12);
+}
 .title {
   margin: 0;
   font-size: calc(1.25rem * var(--vscale));
@@ -450,7 +460,8 @@ body.bpm-font #subtitle { font-family: 'BpmFont', "Microsoft JhengHei", sans-ser
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: calc(16px * var(--vscale));
+  flex-wrap: wrap;
+  gap: calc(8px * var(--vscale)) calc(12px * var(--vscale));
   margin-top: calc(2px * var(--vscale));
 }
 .ctrl {
@@ -494,6 +505,59 @@ body.bpm-font #subtitle { font-family: 'BpmFont', "Microsoft JhengHei", sans-ser
   color: #c9d0e2;
 }
 .melody.on span { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+
+.tempo-ctrl {
+  display: inline-flex;
+  align-items: center;
+  height: calc(34px * var(--vscale));
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+  flex: none;
+}
+.tempo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(28px * var(--vscale));
+  height: 100%;
+  color: #c9d0e2;
+  font-size: calc(0.95rem * var(--vscale));
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.tempo-btn:hover, .tempo-btn:active { background: rgba(255, 255, 255, 0.12); }
+.tempo-val {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: calc(46px * var(--vscale));
+  height: 100%;
+  padding: 0 calc(4px * var(--vscale));
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  color: #aab3c9;
+  font-size: calc(0.76rem * var(--vscale));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tempo-val:hover, .tempo-val:active { background: rgba(255, 255, 255, 0.09); }
+.tempo-ctrl.is-modified {
+  border-color: rgba(255, 212, 121, 0.45);
+  background: rgba(255, 212, 121, 0.1);
+}
+.tempo-ctrl.is-modified .tempo-val {
+  color: var(--amber);
+  font-weight: 600;
+}
+.tempo-val.key-val {
+  min-width: calc(38px * var(--vscale));
+  font-weight: 600;
+}
 
 /* -------------------------------------------- Responsive (Phone / iPad / PC) -- */
 html[data-orient="landscape"] .head-titles {
@@ -546,6 +610,10 @@ html[data-device="phone"][data-orient="landscape"] .progress { height: 18px; mar
 html[data-device="phone"][data-orient="landscape"] .play { width: 38px; height: 38px; font-size: 1rem; }
 html[data-device="phone"][data-orient="landscape"] .ctrl { width: 32px; height: 32px; font-size: 0.95rem; }
 html[data-device="phone"][data-orient="landscape"] .melody { width: auto; height: 28px; padding: 0 10px; }
+html[data-device="phone"][data-orient="landscape"] .tempo-ctrl { height: 28px; }
+html[data-device="phone"][data-orient="landscape"] .tempo-btn { width: 24px; font-size: 0.88rem; }
+html[data-device="phone"][data-orient="landscape"] .tempo-val { min-width: 40px; font-size: 0.72rem; }
+html[data-device="phone"][data-orient="landscape"] .tempo-val.key-val { min-width: 32px; }
 
 /* Tablet & Desktop: full-width jianpu strip & wrapped verse chips */
 html[data-device="tablet"][data-orient="landscape"] .app {

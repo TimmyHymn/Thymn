@@ -45,6 +45,17 @@
   var ready = false;
   var pendingAutoPlay = false;
   var scoreError = false;
+  var baseBpm = 0;
+  var currentBpm = 0;
+  var BPM_MIN = 40;
+  var BPM_MAX = 200;
+  var BPM_STEP = 1;
+  var baseKeyRaw = '';
+  var currentTranspose = 0;
+  var TRANSPOSE_MIN = -6;
+  var TRANSPOSE_MAX = 6;
+  var PITCH_CLASSES = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  var FLAT_NAMES = ['C', 'D\u266d', 'D', 'E\u266d', 'E', 'F', 'G\u266d', 'G', 'A\u266d', 'A', 'B\u266d', 'B'];
 
   var BOOK_NAMES = { 1: '詩歌', 2: '補充', 3: '新頌', 4: '紅本', 5: '兒童', 6: '藍本' };
 
@@ -1035,7 +1046,7 @@
     var rootDs = document.documentElement.dataset || {};
     var device = rootDs.device || 'desktop';
     var orient = rootDs.orient || 'landscape';
-    var trackKey = (song.duration || 0).toFixed(2) + '|' + ((sc.melody && sc.melody.length) || 0) + '|' + ((sc.melody_chorus && sc.melody_chorus.length) || 0) + '|' + fontPx.toFixed(1) + '|' + device + '|' + orient;
+    var trackKey = (song._baseDuration || song.duration || 0).toFixed(2) + '|' + ((sc.melody && sc.melody.length) || 0) + '|' + ((sc.melody_chorus && sc.melody_chorus.length) || 0) + '|' + fontPx.toFixed(1) + '|' + device + '|' + orient;
     if (jpState.trackKey !== trackKey || jpState.W !== W) {
       jpState.trackKey = trackKey;
       jpState.W = W;
@@ -1296,6 +1307,208 @@
   }
   applyClientMute(clientMuted);
 
+  function clampBpm(val) {
+    var n = Math.round(Number(val));
+    if (!isFinite(n) || n <= 0) n = baseBpm || 76;
+    return Math.max(BPM_MIN, Math.min(BPM_MAX, n));
+  }
+
+  function ensureSongBaseTiming(targetSong) {
+    if (!targetSong || targetSong._baseTimingReady) return;
+    targetSong._baseBpm = (targetSong.score && Number(targetSong.score.bpm)) || (targetSong.spb ? 60 / targetSong.spb : 76);
+    targetSong._baseSpb = targetSong.spb || (60 / targetSong._baseBpm);
+    targetSong._baseDuration = targetSong.duration || 0;
+    var evs = targetSong.events || [];
+    for (var i = 0; i < evs.length; i++) {
+      if (evs[i]._baseT == null) evs[i]._baseT = evs[i].t;
+      if (evs[i]._baseDur == null) evs[i]._baseDur = evs[i].dur;
+    }
+    targetSong._baseTimingReady = true;
+  }
+
+  function updateTempoUI() {
+    var showBpm = currentBpm || baseBpm || 76;
+    var isMod = baseBpm > 0 && showBpm !== baseBpm;
+    var metaBpm = $('#metaBpm');
+    if (metaBpm) {
+      metaBpm.textContent = '\u2669 = ' + showBpm;
+      metaBpm.classList.toggle('is-modified', isMod);
+      metaBpm.title = isMod ? ('原速 ♩ = ' + baseBpm + '，點此恢復原速') : '目前為原速';
+    }
+    var bpmReset = $('#bpmReset');
+    if (bpmReset) {
+      bpmReset.textContent = '\u2669 ' + showBpm;
+      bpmReset.title = isMod ? ('原速 ♩ = ' + baseBpm + '，點此恢復原速') : '目前為原速';
+    }
+    var tempoCtrl = bpmReset && bpmReset.parentElement;
+    if (tempoCtrl && tempoCtrl.classList) {
+      tempoCtrl.classList.toggle('is-modified', isMod);
+    }
+  }
+
+  function applySongTempo(targetBpm) {
+    var nextBpm = clampBpm(targetBpm);
+    if (!song || !ready || !transport) {
+      currentBpm = nextBpm;
+      updateTempoUI();
+      return { changed: false, newTime: 0, wasPlaying: false };
+    }
+    ensureSongBaseTiming(song);
+    var oldSpb = song.spb || song._baseSpb;
+    var newSpb = 60 / nextBpm;
+    var changed = nextBpm !== currentBpm || Math.abs(oldSpb - newSpb) > 1e-6;
+    if (!changed) {
+      updateTempoUI();
+      return { changed: false, newTime: transport.time(), wasPlaying: !!transport.playing };
+    }
+    var curBeat = oldSpb > 0 ? (transport.time() / oldSpb) : 0;
+    var scale = song._baseBpm / nextBpm;
+    song.spb = newSpb;
+    song.duration = song._baseDuration * scale;
+    var evs = song.events || [];
+    for (var i = 0; i < evs.length; i++) {
+      evs[i].t = evs[i]._baseT * scale;
+      evs[i].dur = Math.max(0.08, evs[i]._baseDur * scale);
+    }
+    transport.duration = song.duration;
+    currentBpm = nextBpm;
+    updateTempoUI();
+    var newTime = Math.max(0, Math.min(song.duration, curBeat * song.spb));
+    return { changed: true, newTime: newTime, wasPlaying: !!transport.playing };
+  }
+
+  function commitTempoChange(res) {
+    if (!song || !ready || !player || !transport || !res) return;
+    if (res.wasPlaying) {
+      var leadSec = (syncRole === 'host' && clientSyncStatus.total > 0) ? (clientSyncStatus.total >= 15 ? 0.25 : 0.18) : 0.06;
+      var playAtEpoch = Date.now() + Math.round(leadSec * 1000);
+      player.seek(res.newTime, leadSec);
+      emitHostSync('seek', true, res.newTime, playAtEpoch);
+      if (syncRole === 'host') startHostSyncTicker();
+    } else {
+      player.seek(res.newTime);
+      emitHostSync('pause', false, res.newTime);
+    }
+  }
+
+  function changeTempo(nextBpm) {
+    if (!song || !ready || !player || !transport) return;
+    var res = applySongTempo(nextBpm);
+    if (!res.changed) return;
+    commitTempoChange(res);
+  }
+
+  function clampTranspose(val) {
+    var n = Math.round(Number(val));
+    if (!isFinite(n)) n = 0;
+    return Math.max(TRANSPOSE_MIN, Math.min(TRANSPOSE_MAX, n));
+  }
+
+  function transposePitchToken(token, semitones) {
+    var m = /^([A-G])(b|#|\u266d|\u266f)?/.exec(token || '');
+    if (!m) return null;
+    var pc = PITCH_CLASSES[m[1]];
+    if (pc == null) return null;
+    if (m[2] === 'b' || m[2] === '\u266d') pc -= 1;
+    else if (m[2] === '#' || m[2] === '\u266f') pc += 1;
+    var nextPc = ((pc + semitones) % 12 + 12) % 12;
+    return { name: FLAT_NAMES[nextPc], rest: token.slice(m[0].length) };
+  }
+
+  function transposeSymbol(symbol, semitones) {
+    if (!symbol || !semitones) return symbol || '';
+    var slash = symbol.indexOf('/');
+    if (slash >= 0) {
+      var head = transposeSymbol(symbol.slice(0, slash), semitones);
+      var bass = transposePitchToken(symbol.slice(slash + 1), semitones);
+      return bass ? (head + '/' + bass.name + bass.rest) : head;
+    }
+    var p = transposePitchToken(symbol, semitones);
+    return p ? (p.name + p.rest) : symbol;
+  }
+
+  function ensureSongBasePitch(targetSong) {
+    if (!targetSong || targetSong._basePitchReady) return;
+    var evs = targetSong.events || [];
+    for (var i = 0; i < evs.length; i++) {
+      if (evs[i]._baseMidi == null) evs[i]._baseMidi = evs[i].midi;
+    }
+    var chs = targetSong.chords || [];
+    for (var j = 0; j < chs.length; j++) {
+      if (chs[j]._baseSymbol == null) chs[j]._baseSymbol = chs[j].symbol;
+    }
+    targetSong._basePitchReady = true;
+  }
+
+  function updateKeyUI() {
+    var raw = baseKeyRaw || '';
+    var origDisp = raw.replace('b', '\u266d').replace('#', '\u266f');
+    var shown = currentTranspose === 0 ? origDisp : transposeSymbol(origDisp, currentTranspose);
+    var offsetLabel = currentTranspose > 0 ? ('+' + currentTranspose) : String(currentTranspose);
+    var isMod = currentTranspose !== 0;
+    var tip = isMod ? ('原調 ' + origDisp + '（' + offsetLabel + ' 半音），點此恢復原調') : '目前為原調';
+
+    var metaKey = $('#metaKey');
+    if (metaKey) {
+      metaKey.textContent = isMod ? (shown + ' (' + offsetLabel + ')') : (shown || '-');
+      metaKey.classList.toggle('is-modified', isMod);
+      metaKey.title = tip;
+    }
+    var keyReset = $('#keyReset');
+    if (keyReset) {
+      keyReset.textContent = shown || '-';
+      keyReset.title = tip;
+    }
+    var ctrl = keyReset && keyReset.parentElement;
+    if (ctrl && ctrl.classList) {
+      ctrl.classList.toggle('is-modified', isMod);
+    }
+  }
+
+  function applySongTranspose(semitones) {
+    var nextSemi = clampTranspose(semitones);
+    if (!song || !ready) {
+      currentTranspose = nextSemi;
+      updateKeyUI();
+      return { changed: false, wasPlaying: false };
+    }
+    ensureSongBasePitch(song);
+    var changed = nextSemi !== currentTranspose;
+    if (!changed) {
+      updateKeyUI();
+      return { changed: false, wasPlaying: !!(transport && transport.playing) };
+    }
+    var evs = song.events || [];
+    for (var i = 0; i < evs.length; i++) {
+      var bm = evs[i]._baseMidi;
+      evs[i].midi = (bm && bm > 0) ? Math.max(21, Math.min(108, bm + nextSemi)) : bm;
+    }
+    var chs = song.chords || [];
+    for (var j = 0; j < chs.length; j++) {
+      chs[j].symbol = nextSemi === 0 ? chs[j]._baseSymbol : transposeSymbol(chs[j]._baseSymbol, nextSemi);
+    }
+    currentTranspose = nextSemi;
+    updateKeyUI();
+    return { changed: true, wasPlaying: !!(transport && transport.playing) };
+  }
+
+  function changeTranspose(nextSemi) {
+    if (!song || !ready || !player || !transport) return;
+    var res = applySongTranspose(nextSemi);
+    if (!res.changed) return;
+    var curT = transport.time();
+    if (res.wasPlaying) {
+      var leadSec = (syncRole === 'host' && clientSyncStatus.total > 0) ? (clientSyncStatus.total >= 15 ? 0.25 : 0.18) : 0.06;
+      var playAtEpoch = Date.now() + Math.round(leadSec * 1000);
+      player.seek(curT, leadSec);
+      emitHostSync('seek', true, curT, playAtEpoch);
+      if (syncRole === 'host') startHostSyncTicker();
+    } else {
+      render(curT);
+      emitHostSync('pause', false, curT);
+    }
+  }
+
   function emitHostSync(action, playingOverride, timeOverride, playAtEpoch) {
     if (syncRole !== 'host' || isApplyingRemoteSync) return;
     if (!(window.parent && window.parent !== window)) return;
@@ -1309,8 +1522,12 @@
         hymn: Number(hymnNo),
         playing: playingVal,
         timeSec: timeVal,
-        melody: player ? !!player.melody : true
+        melody: player ? !!player.melody : true,
+        transpose: currentTranspose
       };
+      if (currentBpm > 0) {
+        msg.bpm = currentBpm;
+      }
       if (typeof playAtEpoch === 'number' && isFinite(playAtEpoch)) {
         msg.playAtEpoch = playAtEpoch;
       }
@@ -1369,16 +1586,18 @@
       return { targetTime: target, leadSec: lead };
     }
 
-    function applyPlayingPlan(plan) {
+    function applyPlayingPlan(plan, forceReschedule) {
       if (!transport.playing) {
-        if (Math.abs(transport.time() - plan.targetTime) > 0.015) {
+        if (forceReschedule || Math.abs(transport.time() - plan.targetTime) > 0.015) {
           player.seek(plan.targetTime);
         }
         player.start(plan.leadSec);
       } else {
         var predictedAtLead = transport.time() + plan.leadSec;
         var drift = plan.targetTime - predictedAtLead;
-        if (cmd.action === 'seek') {
+        if (forceReschedule) {
+          player.seek(plan.targetTime, plan.leadSec);
+        } else if (cmd.action === 'seek') {
           if (Math.abs(drift) > 0.05) {
             player.seek(plan.targetTime, plan.leadSec);
           }
@@ -1393,6 +1612,16 @@
 
     isApplyingRemoteSync = true;
     try {
+      var bpmChanged = false;
+      if (typeof cmd.bpm === 'number' && isFinite(cmd.bpm) && cmd.bpm > 0) {
+        bpmChanged = applySongTempo(cmd.bpm).changed;
+      }
+      var transposeChanged = false;
+      if (typeof cmd.transpose === 'number' && isFinite(cmd.transpose)) {
+        transposeChanged = applySongTranspose(cmd.transpose).changed;
+      }
+      var needReschedule = bpmChanged || transposeChanged;
+
       if (typeof cmd.melody === 'boolean') {
         player.melody = cmd.melody;
         var mBtn = $('#melodyBtn');
@@ -1408,7 +1637,7 @@
           player.pause();
         }
         var pausedTarget = Math.max(0, Math.min(song.duration, Number(cmd.timeSec) || 0));
-        if (Math.abs(transport.time() - pausedTarget) > 0.06) {
+        if (needReschedule || Math.abs(transport.time() - pausedTarget) > 0.06) {
           player.seek(pausedTarget);
         }
         showHostClientBanner();
@@ -1416,17 +1645,17 @@
       }
 
       if (isClientMuted()) {
-        applyPlayingPlan(computeTargetAndLead());
+        applyPlayingPlan(computeTargetAndLead(), needReschedule);
       } else {
         startKeepAliveAudio();
         if (ctx.state === 'running') {
-          applyPlayingPlan(computeTargetAndLead());
+          applyPlayingPlan(computeTargetAndLead(), needReschedule);
         } else {
           ensureAudioRunning(80).then(function () {
             if (!player || !ready || myCmdSeq !== playbackCmdSeq) return;
             isApplyingRemoteSync = true;
             try {
-              applyPlayingPlan(computeTargetAndLead());
+              applyPlayingPlan(computeTargetAndLead(), needReschedule);
             } finally {
               isApplyingRemoteSync = false;
             }
@@ -1616,9 +1845,15 @@
     $('#title').textContent = score.title;
     $('#headTitle').textContent = (BOOK_NAMES[book] || '詩歌') + ' ' + hymnNo;
     document.title = (BOOK_NAMES[book] || '詩歌') + ' ' + hymnNo + ' · ' + score.title;
-    $('#metaKey').textContent = score.key.replace('b', '\u266d');
+    baseKeyRaw = score.key || 'C';
+    currentTranspose = 0;
+    ensureSongBasePitch(song);
+    updateKeyUI();
     $('#metaTime').textContent = score.time;
-    $('#metaBpm').textContent = '\u2669 = ' + score.bpm;
+    baseBpm = Math.round(Number(score.bpm) || 76);
+    currentBpm = baseBpm;
+    ensureSongBaseTiming(song);
+    updateTempoUI();
     var verseCount = (score.verses || []).length;
     $('#metaVerses').textContent = verseCount + ' \u7bc0' + (score.chorus ? ' \u526f' : '');
 
@@ -1898,6 +2133,113 @@
     );
   });
 
+
+  function bindTempoHoldButton(btn, delta) {
+    if (!btn) return;
+    var delayTimer = null;
+    var repeatTimer = null;
+    var holding = false;
+    var startBpm = 0;
+    var pendingBpm = 0;
+
+    function stopHold(shouldCommit) {
+      if (delayTimer) { clearTimeout(delayTimer); delayTimer = null; }
+      if (repeatTimer) { clearTimeout(repeatTimer); repeatTimer = null; }
+      if (!holding) return;
+      holding = false;
+      var targetBpm = pendingBpm;
+      var origBpm = startBpm;
+      pendingBpm = 0;
+      startBpm = 0;
+      if (shouldCommit && targetBpm > 0 && targetBpm !== origBpm) {
+        changeTempo(targetBpm);
+      } else {
+        updateTempoUI();
+      }
+    }
+
+    function previewBpm(nextBpm) {
+      pendingBpm = clampBpm(nextBpm);
+      var isMod = baseBpm > 0 && pendingBpm !== baseBpm;
+      var metaBpm = $('#metaBpm');
+      if (metaBpm) {
+        metaBpm.textContent = '\u2669 = ' + pendingBpm;
+        metaBpm.classList.toggle('is-modified', isMod);
+      }
+      var bpmReset = $('#bpmReset');
+      if (bpmReset) {
+        bpmReset.textContent = '\u2669 ' + pendingBpm;
+      }
+      var tempoCtrl = bpmReset && bpmReset.parentElement;
+      if (tempoCtrl && tempoCtrl.classList) {
+        tempoCtrl.classList.toggle('is-modified', isMod);
+      }
+    }
+
+    function scheduleNextRepeat(count) {
+      var interval = count < 10 ? 90 : (count < 25 ? 55 : 35);
+      repeatTimer = setTimeout(function () {
+        if (!holding) return;
+        previewBpm(pendingBpm + delta);
+        scheduleNextRepeat(count + 1);
+      }, interval);
+    }
+
+    btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    btn.addEventListener('pointerdown', function (e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (!song || !ready || !player || !transport) return;
+      e.preventDefault();
+      stopHold(false);
+      holding = true;
+      startBpm = currentBpm || baseBpm || 76;
+      if (btn.setPointerCapture) {
+        try { btn.setPointerCapture(e.pointerId); } catch (err) {}
+      }
+      previewBpm(startBpm + delta);
+      delayTimer = setTimeout(function () {
+        if (!holding) return;
+        scheduleNextRepeat(0);
+      }, 380);
+    });
+    btn.addEventListener('pointerup', function () { stopHold(true); });
+    btn.addEventListener('pointercancel', function () { stopHold(true); });
+    btn.addEventListener('lostpointercapture', function () { stopHold(true); });
+    btn.addEventListener('click', function (e) {
+      if (e.detail === 0) {
+        changeTempo((currentBpm || baseBpm || 76) + delta);
+      }
+    });
+    window.addEventListener('blur', function () { stopHold(true); });
+  }
+
+  bindTempoHoldButton($('#bpmDown'), -BPM_STEP);
+  bindTempoHoldButton($('#bpmUp'), BPM_STEP);
+  var bpmResetBtn = $('#bpmReset');
+  if (bpmResetBtn) bpmResetBtn.addEventListener('click', function () {
+    if (baseBpm > 0) changeTempo(baseBpm);
+  });
+  var metaBpmBtn = $('#metaBpm');
+  if (metaBpmBtn) metaBpmBtn.addEventListener('click', function () {
+    if (baseBpm > 0) changeTempo(baseBpm);
+  });
+
+  var keyDownBtn = $('#keyDown');
+  if (keyDownBtn) keyDownBtn.addEventListener('click', function () {
+    changeTranspose(currentTranspose - 1);
+  });
+  var keyUpBtn = $('#keyUp');
+  if (keyUpBtn) keyUpBtn.addEventListener('click', function () {
+    changeTranspose(currentTranspose + 1);
+  });
+  var keyResetBtn = $('#keyReset');
+  if (keyResetBtn) keyResetBtn.addEventListener('click', function () {
+    changeTranspose(0);
+  });
+  var metaKeyBtn = $('#metaKey');
+  if (metaKeyBtn) metaKeyBtn.addEventListener('click', function () {
+    changeTranspose(0);
+  });
 
   $('#sizeBtn').addEventListener('click', cycleSize);
 

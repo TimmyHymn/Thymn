@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="詩歌 1">
   <title>詩歌 1 · 即時鋼琴伴奏與字幕</title>
-  <link rel="stylesheet" href="style_30585ef1.css?v=raw36">
+  <link rel="stylesheet" href="style_30585ef1.css?v=raw39">
 </head>
 <body>
   <div class="app">
@@ -89,6 +89,16 @@
             <button class="ctrl" id="restart" aria-label="重新開始">↺</button>
             <button class="play" id="play" aria-label="播放"><span id="playIcon">▶</span></button>
             <button class="ctrl melody on" id="melodyBtn" aria-pressed="true">旋律 <span></span></button>
+            <div class="tempo-ctrl" role="group" aria-label="速度調整">
+              <button class="tempo-btn" id="bpmDown" type="button" aria-label="減慢速度">−</button>
+              <button class="tempo-val" id="bpmReset" type="button" title="點此恢復原速" aria-label="目前速度，點此恢復原速">♩ 76</button>
+              <button class="tempo-btn" id="bpmUp" type="button" aria-label="加快速度">+</button>
+            </div>
+            <div class="tempo-ctrl transpose-ctrl" role="group" aria-label="升降調調整">
+              <button class="tempo-btn" id="keyDown" type="button" aria-label="降半音">♭</button>
+              <button class="tempo-val key-val" id="keyReset" type="button" title="點此恢復原調" aria-label="目前調性，點此恢復原調">-</button>
+              <button class="tempo-btn" id="keyUp" type="button" aria-label="升半音">♯</button>
+            </div>
           </div>
         </div>
       </div>
@@ -96,6 +106,6 @@
   </div>
 
   <script src="karaoke_2e2dcc4e.js?v=raw42"></script>
-  <script src="app_6d927625.js?v=raw55"></script>
+  <script src="app_6d927625.js?v=raw58"></script>
 </body>
 </html>
