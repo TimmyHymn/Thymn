@@ -173,11 +173,23 @@
       lastSpan.maxEnd < fullBar - 0.05 && Math.abs((firstSpan.sumBeats + lastSpan.maxEnd) - fullBar) <= 0.6;
     var pickupPitchedMatch = firstSpan.minBeat <= 1.05 && firstSpan.pitchedSum <= fullBar * 0.5 + 0.05 &&
       lastSpan.pitchedMaxEnd < fullBar - 0.05 && Math.abs((firstSpan.pitchedSum + lastSpan.pitchedMaxEnd) - fullBar) <= 0.6;
+    var secondSpan = bars.length > 1 ? barSpan(bars[1]) : null;
+    var firstArr = byBar[bars[0]] || [];
+    var firstEndsWithRest = firstArr.length > 0 && !!firstArr[firstArr.length - 1].rest;
+    var pickupBeforeFullBar =
+      firstSpan.minBeat <= 1.05 &&
+      firstSpan.sumBeats > 0 &&
+      firstSpan.sumBeats <= fullBar * 0.5 + 0.05 &&
+      !firstEndsWithRest &&
+      !!secondSpan &&
+      secondSpan.minBeat <= 1.05 &&
+      secondSpan.maxEnd >= fullBar - 0.05;
     var isOpeningPickupBar0 =
       (firstSpan.minBeat > 1.05 && !(repeatLateCount >= 2 && lastSpan.maxEnd >= fullBar - 0.05)) ||
       (bars[0] === 0 && firstSpan.sumBeats < fullBar - 0.05) ||
       pickupSumMatch ||
-      pickupPitchedMatch;
+      pickupPitchedMatch ||
+      pickupBeforeFullBar;
     var isPickupSong = isOpeningPickupBar0 && lastSpan.pitchedMaxEnd < fullBar - 0.05;
 
     var out = [];
