@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080b14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="詩歌 1">
+  <title>詩歌 1 · 即時鋼琴伴奏與字幕</title>
+  <link rel="stylesheet" href="style_30585ef1.css?v=raw43">
+</head>
+<body>
+  <div class="app">
+    <header class="head">
+      <div class="head-top">
+        <div class="head-titles">
+          <div class="head-kicker">
+            <h1 id="headTitle">詩歌</h1>
+            <div class="meta">
+              <span id="metaKey">-</span>
+              <span id="metaTime">4/4</span>
+              <span id="metaBpm">♩ = 76</span>
+              <span id="metaVerses">-</span>
+            </div>
+          </div>
+          <p class="title" id="title">載入樂譜中…</p>
+        </div>
+        <div class="head-actions">
+          <a class="home-btn lyric-btn" id="lyricBtn" href="../"
+             title="純歌詞頁" aria-label="純歌詞頁">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+                 stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                 aria-hidden="true">
+              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>
+            </svg>
+          </a>
+          <a class="home-btn" id="homeBtn" href="../"
+             title="回到第一頁" aria-label="回到第一頁">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+                 stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                 aria-hidden="true">
+              <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path>
+              <path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+            </svg>
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <div class="left-pane">
+        <section class="stage">
+          <div class="stage-top">
+            <div>
+              <div class="chord" id="chordLabel">-</div>
+            </div>
+            <div class="beat" id="beatDots"><i></i><i></i><i></i><i></i></div>
+          </div>
+          <div class="jianpu-strip" id="jianpuStrip" aria-label="簡譜"><div class="jianpu-track" id="jianpuTrack"></div></div>
+          <div class="stage-foot">
+            <span id="statusText">載入樂譜中…</span>
+            <span id="loadState">準備中…</span>
+          </div>
+        </section>
+
+        <section class="verses">
+          <div class="verses-label">跳到</div>
+          <div class="chips" id="chips"></div>
+        </section>
+      </div>
+
+      <div class="dock">
+        <div class="dock-inner">
+          <div class="bar" id="subtitle">
+            <div class="sub-meta">
+              <span class="sub-verse">準備中</span>
+              <span class="sub-meta-right">
+                <span class="sub-clock" id="subClock">0:00 / 0:00</span>
+                <button class="sub-size" id="sizeBtn" type="button" aria-label="歌詞大小">A</button>
+              </span>
+            </div>
+            <div class="sub-prev"></div>
+            <div class="sub-cur"></div>
+            <div class="sub-next"></div>
+          </div>
+          <div class="progress" id="progress"><div class="progress-fill" id="progressFill"></div></div>
+          <div class="controls">
+            <button class="ctrl" id="restart" aria-label="重新開始">↺</button>
+            <button class="play" id="play" aria-label="播放"><span id="playIcon">▶</span></button>
+            <button class="ctrl melody on" id="melodyBtn" aria-pressed="true">旋律 <span></span></button>
+            <div class="tempo-ctrl" role="group" aria-label="速度調整">
+              <button class="tempo-btn" id="bpmDown" type="button" aria-label="減慢速度">−</button>
+              <button class="tempo-val" id="bpmReset" type="button" title="點此恢復原速" aria-label="目前速度，點此恢復原速">♩ 76</button>
+              <button class="tempo-btn" id="bpmUp" type="button" aria-label="加快速度">+</button>
+            </div>
+            <div class="tempo-ctrl transpose-ctrl" role="group" aria-label="升降調調整">
+              <button class="tempo-btn" id="keyDown" type="button" aria-label="降半音">♭</button>
+              <button class="tempo-val key-val" id="keyReset" type="button" title="點此恢復原調" aria-label="目前調性，點此恢復原調">-</button>
+              <button class="tempo-btn" id="keyUp" type="button" aria-label="升半音">♯</button>
+            </div>
+            <button class="ctrl melody jp-lyric-btn" id="jpLyricBtn" type="button" aria-pressed="false" title="切換簡譜下方中文歌詞" aria-label="切換簡譜下方中文歌詞">簡譜詞 <span></span></button>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="karaoke_2e2dcc4e.js?v=raw43"></script>
+  <script src="app_6d927625.js?v=raw62"></script>
+</body>
+</html>
