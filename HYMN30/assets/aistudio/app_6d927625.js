@@ -271,12 +271,45 @@
   /* Follow main app settings (fontSize & useBpmFont) directly */
   var jpShow = true;
   var bpmOn = false;
+  var jpLyricOn = false;
+  function updateJpLyricBtnUI() {
+    var btn = $('#jpLyricBtn');
+    if (btn) {
+      btn.classList.toggle('on', jpLyricOn);
+      btn.setAttribute('aria-pressed', String(jpLyricOn));
+    }
+  }
+  function applyJpLyricState(nextOn, persist) {
+    jpLyricOn = !!nextOn;
+    document.body.classList.toggle('jp-lyric-on', jpLyricOn);
+    updateJpLyricBtnUI();
+    if (typeof jpState !== 'undefined' && jpState) jpState.trackKey = '';
+    if (persist) {
+      try {
+        var rawCur = localStorage.getItem('app_settings');
+        var obj = rawCur ? JSON.parse(rawCur) : {};
+        if (!obj || typeof obj !== 'object') obj = {};
+        obj.showJianpuLyrics = jpLyricOn;
+        localStorage.setItem('app_settings', JSON.stringify(obj));
+      } catch (e) {}
+      if (window.parent && window.parent !== window) {
+        try {
+          window.parent.postMessage({ type: 'hymn-karaoke-setting', key: 'showJianpuLyrics', value: jpLyricOn }, '*');
+        } catch (e) {}
+      }
+    }
+    if (typeof ready !== 'undefined' && ready && song && transport && typeof render === 'function') {
+      render(transport.time());
+    }
+  }
   function syncFromAppSettings(preferStorage) {
     var urlParams = new URLSearchParams(location.search);
     var urlFontSize = parseFloat(urlParams.get('fontSize') || '');
     var urlBpm = urlParams.get('bpm');
+    var urlJpLyric = urlParams.get('jpLyric');
     var hasUrlFont = !preferStorage && !isNaN(urlFontSize) && urlFontSize > 0;
     var hasUrlBpm = !preferStorage && (urlBpm === '1' || urlBpm === '0');
+    var hasUrlJpLyric = !preferStorage && (urlJpLyric === '1' || urlJpLyric === '0');
 
     try {
       var raw = localStorage.getItem('app_settings');
@@ -287,6 +320,9 @@
         }
         if (!hasUrlBpm && typeof parsed.useBpmFont === 'boolean') {
           bpmOn = parsed.useBpmFont;
+        }
+        if (!hasUrlJpLyric && typeof parsed.showJianpuLyrics === 'boolean') {
+          jpLyricOn = parsed.showJianpuLyrics;
         }
         if (preferStorage) {
           if (typeof parsed.syncRole === 'string') {
@@ -306,9 +342,14 @@
     if (hasUrlBpm) {
       bpmOn = urlBpm === '1';
     }
+    if (hasUrlJpLyric) {
+      jpLyricOn = urlJpLyric === '1';
+    }
 
     applySize();
     document.body.classList.toggle('bpm-font', bpmOn);
+    document.body.classList.toggle('jp-lyric-on', jpLyricOn);
+    updateJpLyricBtnUI();
     if (typeof jpState !== 'undefined' && jpState) jpState.trackKey = '';
   }
 
@@ -394,7 +435,40 @@
   }
 
   /* ---- jianpu strip: compact optical spacing based on JianPu glyph ink bounds ---- */
-  var jpState = { song: null, trackKey: '', notesMeta: [], anchors: [], tailSlope: 24, dns: null, cur: -2, dashes: [], dashCur: -2, accEm: 0.48, accEmKey: '' };
+  var jpState = { song: null, trackKey: '', notesMeta: [], anchors: [], tailSlope: 24, dns: null, cur: -2, dashes: [], dashCur: -2, lyrics: [], lyCur: -2, accEm: 0.48, accEmKey: '' };
+  function jpEscapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function jpIsSkipLyricChar(ch) {
+    return !ch || /^[\s，。、；：！？「」『』（）《》—…·.,;:!?()]+$/.test(ch);
+  }
+  function jpExtractCharByIdx(vd, isSectionsFmt) {
+    var map = {};
+    if (!vd) return map;
+    if (!isSectionsFmt && vd.text) {
+      var charsFirst = Array.from(vd.text);
+      for (var kf = 0; kf < charsFirst.length; kf++) {
+        map[kf] = charsFirst[kf];
+      }
+      return map;
+    }
+    if (vd.lines && vd.lines.length) {
+      for (var i = 0; i < vd.lines.length; i++) {
+        var ln = vd.lines[i] || [];
+        for (var j = 0; j < ln.length; j++) {
+          var c = ln[j];
+          if (c && c.idx >= 0 && map[c.idx] == null) map[c.idx] = c.ch;
+        }
+      }
+    }
+    if (vd.text) {
+      var chars = Array.from(vd.text);
+      for (var k = 0; k < chars.length; k++) {
+        if (map[k] == null && !jpIsSkipLyricChar(chars[k])) map[k] = chars[k];
+      }
+    }
+    return map;
+  }
   function jpDegOf(n, sc) {
     if (n.deg != null) {
       var sh = n.sharp ? 1 : (n.acc === '#' ? 1 : (n.acc === 'b' || n.acc === '\u266d' ? -1 : 0));
@@ -759,6 +833,29 @@
     var notesMeta = [];
     var segStarts = sorted.map(function (n) { return noteAbsBeat(n); });
     var chronoStarts = segStarts.slice().sort(function (a, b) { return a - b; });
+    var secVd = (opts.secVi != null && song && song.verses && song.verses[opts.secVi]) ? song.verses[opts.secVi] : null;
+    var charByIdx = jpExtractCharByIdx(secVd, !!opts.isSectionsFmt);
+    var seenSecLyric = {};
+    var classicLyricEntries = [];
+    var matchedClassicIdxs = {};
+    if (!opts.isSectionsFmt && secVd && secVd.chars && secVd.chars.length) {
+      for (var lci = 0; lci < secVd.chars.length; lci++) {
+        var lcInfo = secVd.chars[lci];
+        var lcCh = charByIdx[lci];
+        if (!lcInfo || !lcCh || jpIsSkipLyricChar(lcCh)) continue;
+        classicLyricEntries.push({
+          idx: lci,
+          ch: lcCh,
+          startBeat: (secVd.start || 0) + lcInfo.start,
+          endBeat: (secVd.start || 0) + lcInfo.end,
+          matched: false
+        });
+        matchedClassicIdxs[lci] = true;
+      }
+      classicLyricEntries.sort(function (a, b) { return a.startBeat - b.startBeat; });
+    }
+    var digCellsChrono = [];
+    var allDigCellsChrono = [];
     var cellSeq = 0;
     sorted.forEach(function (n, i) {
       var nb = (n.bar == null ? (exactBpb ? 0 : 1) : n.bar);
@@ -796,6 +893,24 @@
       var cls = 'dn' + (n.rest ? ' rst' : '') + (slurNotes[i] ? ' sl' : '');
       var baseBeatOff = (n.beat || 1) - 1;
       var accEm = hasFlat ? layout.getAccEm() : 0.48;
+      var lyricObj = null;
+      if (opts.isSectionsFmt && !n.rest && n.lyric != null && n.lyric >= 0) {
+        var sCh = charByIdx[n.lyric];
+        if (sCh && !jpIsSkipLyricChar(sCh)) {
+          if (!seenSecLyric[n.lyric]) {
+            lyricObj = { ch: sCh, startBeat: absStartB, endBeat: absEndB };
+            seenSecLyric[n.lyric] = lyricObj;
+          } else {
+            seenSecLyric[n.lyric].endBeat = Math.max(seenSecLyric[n.lyric].endBeat, absEndB);
+          }
+        }
+      } else if (!opts.isSectionsFmt && n.rest && n.lyric != null && n.lyric >= 0 && !matchedClassicIdxs[n.lyric]) {
+        var rCh = charByIdx[n.lyric];
+        if (rCh && !jpIsSkipLyricChar(rCh)) {
+          lyricObj = { ch: rCh, startBeat: absStartB, endBeat: absEndB };
+          matchedClassicIdxs[n.lyric] = true;
+        }
+      }
       var digCell = {
         kind: 'dig',
         beat: absStartB,
@@ -806,6 +921,9 @@
         hasFlat: hasFlat,
         hasUl: hasUl,
         hasAug: !!dm.aug,
+        accEm: accEm,
+        isRest: !!n.rest,
+        lyric: lyricObj,
         cls: cls,
         attrs: 'data-i="' + globalIdx + '"',
         inner: flatHtml + pre + sharpPre + octCh + ulCh + letter + (dm.aug ? 'L' : '')
@@ -814,6 +932,8 @@
       digCell.inkL = digBox.l;
       digCell.inkW = (digBox.r - digBox.l) * fontPx;
       targetBar.cells.push(digCell);
+      allDigCellsChrono.push(digCell);
+      if (!n.rest) digCellsChrono.push(digCell);
 
       noteCells[i].cells.forEach(function (cell) {
         if (cell.kind !== 'dash' && cell.kind !== 'restCell') return;
@@ -839,9 +959,44 @@
       });
     });
 
+    var extraLyrics = [];
+    if (classicLyricEntries.length) {
+      digCellsChrono.sort(function (a, b) { return a.beat - b.beat; });
+      allDigCellsChrono.sort(function (a, b) { return a.beat - b.beat; });
+      var dPtr = 0;
+      var aPtr = 0;
+      for (var ei = 0; ei < classicLyricEntries.length; ei++) {
+        var le = classicLyricEntries[ei];
+        while (dPtr < digCellsChrono.length && digCellsChrono[dPtr].beat < le.startBeat - 0.04) dPtr++;
+        var matchedCell = null;
+        if (dPtr < digCellsChrono.length && Math.abs(digCellsChrono[dPtr].beat - le.startBeat) <= 0.04) {
+          matchedCell = digCellsChrono[dPtr];
+        } else if (dPtr > 0 && Math.abs(digCellsChrono[dPtr - 1].beat - le.startBeat) <= 0.04) {
+          matchedCell = digCellsChrono[dPtr - 1];
+        }
+        if (!matchedCell) {
+          while (aPtr < allDigCellsChrono.length && allDigCellsChrono[aPtr].beat < le.startBeat - 0.04) aPtr++;
+          if (aPtr < allDigCellsChrono.length && Math.abs(allDigCellsChrono[aPtr].beat - le.startBeat) <= 0.04) {
+            matchedCell = allDigCellsChrono[aPtr];
+          } else if (aPtr > 0 && Math.abs(allDigCellsChrono[aPtr - 1].beat - le.startBeat) <= 0.04) {
+            matchedCell = allDigCellsChrono[aPtr - 1];
+          }
+        }
+        if (matchedCell && !matchedCell.lyric) {
+          matchedCell.lyric = { ch: le.ch, startBeat: le.startBeat, endBeat: le.endBeat };
+          le.matched = true;
+        } else {
+          extraLyrics.push(le);
+        }
+      }
+    }
+
     var h = '';
     var anchors = [];
     var cursorX = layout.startX;
+    var lastLyricRightX = -Infinity;
+    var minLyricGapPx = 0.08 * fontPx;
+    var placedLyricXs = [];
     for (var ebi = 0; ebi < effBars.length; ebi++) {
       var eb = effBars[ebi];
       if (eb.emitLeftBarline) {
@@ -868,6 +1023,13 @@
           if (prevCell) {
             cursorX += jpGapAfterEm(prevCell, c, u, denom, nomNum) * density * fontPx;
           }
+          if (jpLyricOn && c.lyric) {
+            var centerOffPx = ((c.hasFlat ? c.accEm : 0) + 0.48 - c.inkL) * fontPx;
+            var candLyLeft = cursorX + centerOffPx - 0.50 * fontPx;
+            if (candLyLeft < lastLyricRightX + minLyricGapPx) {
+              cursorX += (lastLyricRightX + minLyricGapPx) - candLyLeft;
+            }
+          }
           inkLeftX = cursorX;
           cursorX = inkLeftX + c.inkW;
           prevCell = c;
@@ -876,9 +1038,31 @@
         c.inkLeftX = inkLeftX;
         var leftPx = inkLeftX - c.inkL * fontPx;
         h += '<span class="' + c.cls + '" ' + c.attrs + ' style="left:' + leftPx.toFixed(1) + 'px">' + c.inner + '</span>';
+        if (jpLyricOn && c.lyric) {
+          var digitCenterX = leftPx + ((c.hasFlat ? c.accEm : 0) + 0.48) * fontPx;
+          h += '<span class="ly" data-lstart="' + c.lyric.startBeat.toFixed(4) + '" data-lend="' + c.lyric.endBeat.toFixed(4) + '" style="left:' + digitCenterX.toFixed(1) + 'px">' + jpEscapeHtml(c.lyric.ch) + '</span>';
+          lastLyricRightX = digitCenterX + 0.50 * fontPx;
+          placedLyricXs.push({ beat: c.lyric.startBeat, x: digitCenterX });
+        }
       }
       cursorX += barPadPx;
       jpPushAnchor(anchors, eb.barEndBeat, cursorX);
+    }
+
+    if (jpLyricOn && extraLyrics.length && anchors.length) {
+      var segTailSlope = (0.75 * fontPx) / Math.max(u, 0.25);
+      for (var exi = 0; exi < extraLyrics.length; exi++) {
+        var ex = extraLyrics[exi];
+        var exX = jpBeatToX(ex.startBeat, anchors, segTailSlope) + 0.24 * fontPx;
+        for (var pi = 0; pi < placedLyricXs.length; pi++) {
+          var pItem = placedLyricXs[pi];
+          if (pItem.beat <= ex.startBeat && exX < pItem.x + 1.02 * fontPx) {
+            exX = pItem.x + 1.02 * fontPx;
+          }
+        }
+        h += '<span class="ly" data-lstart="' + ex.startBeat.toFixed(4) + '" data-lend="' + ex.endBeat.toFixed(4) + '" style="left:' + exX.toFixed(1) + 'px">' + jpEscapeHtml(ex.ch) + '</span>';
+        placedLyricXs.push({ beat: ex.startBeat, x: exX });
+      }
     }
 
     var segLastBar = displayBars[displayBars.length - 1];
@@ -934,7 +1118,7 @@
           chords: sc.chords || [],
           start: (s.start - 1) * bpb,
           end: (s.end - 1) * bpb,
-          opts: { exactBpb: bpb }
+          opts: { exactBpb: bpb, isSectionsFmt: true, secVi: s.vi != null ? s.vi : si }
         });
       });
     } else {
@@ -959,7 +1143,7 @@
           chords: chordList,
           start: s.start,
           end: s.end,
-          opts: { nbars: secBars }
+          opts: { nbars: secBars, isSectionsFmt: false, secVi: s.vi != null ? s.vi : s.verse }
         });
       });
     }
@@ -1022,6 +1206,8 @@
       jpState.dns = null;
       jpState.cur = -2;
       jpState.dashCur = -2;
+      jpState.lyrics = [];
+      jpState.lyCur = -2;
     }
     if (!jpShow) {
       strip.classList.add('is-idle');
@@ -1046,7 +1232,7 @@
     var rootDs = document.documentElement.dataset || {};
     var device = rootDs.device || 'desktop';
     var orient = rootDs.orient || 'landscape';
-    var trackKey = (song._baseDuration || song.duration || 0).toFixed(2) + '|' + ((sc.melody && sc.melody.length) || 0) + '|' + ((sc.melody_chorus && sc.melody_chorus.length) || 0) + '|' + fontPx.toFixed(1) + '|' + device + '|' + orient;
+    var trackKey = (song._baseDuration || song.duration || 0).toFixed(2) + '|' + ((sc.melody && sc.melody.length) || 0) + '|' + ((sc.melody_chorus && sc.melody_chorus.length) || 0) + '|' + ((song.verses && song.verses.length) || 0) + '|' + fontPx.toFixed(1) + '|' + device + '|' + orient + '|' + (jpLyricOn ? 1 : 0);
     if (jpState.trackKey !== trackKey || jpState.W !== W) {
       jpState.trackKey = trackKey;
       jpState.W = W;
@@ -1071,8 +1257,16 @@
           end: parseFloat(el.getAttribute('data-end'))
         };
       });
+      jpState.lyrics = Array.prototype.map.call(track.querySelectorAll('.ly'), function (el) {
+        return {
+          el: el,
+          start: parseFloat(el.getAttribute('data-lstart')),
+          end: parseFloat(el.getAttribute('data-lend'))
+        };
+      }).sort(function (a, b) { return a.start - b.start; });
       jpState.cur = -2;
       jpState.dashCur = -2;
+      jpState.lyCur = -2;
     }
     var spb = song.spb || 0.75;
     var anchorX = jpAnchorX(W, fontPx);
@@ -1108,6 +1302,18 @@
       if (jpState.dashCur >= 0 && jpState.dashes[jpState.dashCur]) jpState.dashes[jpState.dashCur].el.classList.remove('cur');
       jpState.dashCur = dci;
       if (dci >= 0) jpState.dashes[dci].el.classList.add('cur');
+    }
+    var lci = -1;
+    var lys = jpState.lyrics || [];
+    for (var lyi = 0; lyi < lys.length; lyi++) {
+      var ly = lys[lyi];
+      if (hlBeat >= ly.start - 1e-6 && hlBeat < ly.end - 1e-6) { lci = lyi; break; }
+      else if (ly.start > hlBeat + 1e-6) break;
+    }
+    if (lci !== jpState.lyCur) {
+      if (jpState.lyCur >= 0 && lys[jpState.lyCur]) lys[jpState.lyCur].el.classList.remove('cur');
+      jpState.lyCur = lci;
+      if (lci >= 0 && lys[lci]) lys[lci].el.classList.add('cur');
     }
   }
 
@@ -1313,6 +1519,39 @@
     return Math.max(BPM_MIN, Math.min(BPM_MAX, n));
   }
 
+  var BPM_STORE_KEY = 'app_saved_bpm_map';
+  function getSavedBpmKey(b, h) {
+    return String(Number(b) || 0) + '_' + String(Number(h) || 0);
+  }
+  function loadSavedHymnBpm(b, h) {
+    try {
+      var raw = localStorage.getItem(BPM_STORE_KEY);
+      if (!raw) return 0;
+      var map = JSON.parse(raw);
+      if (!map || typeof map !== 'object') return 0;
+      var v = Math.round(Number(map[getSavedBpmKey(b, h)]));
+      return (isFinite(v) && v > 0) ? clampBpm(v) : 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+  function saveHymnBpm(b, h, nextBpm, origBpm) {
+    if (syncRole === 'client' || isApplyingRemoteSync) return;
+    try {
+      var raw = localStorage.getItem(BPM_STORE_KEY);
+      var map = raw ? JSON.parse(raw) : {};
+      if (!map || typeof map !== 'object') map = {};
+      var key = getSavedBpmKey(b, h);
+      var clamped = clampBpm(nextBpm);
+      if (origBpm > 0 && clamped === Math.round(origBpm)) {
+        delete map[key];
+      } else {
+        map[key] = clamped;
+      }
+      localStorage.setItem(BPM_STORE_KEY, JSON.stringify(map));
+    } catch (e) {}
+  }
+
   function ensureSongBaseTiming(targetSong) {
     if (!targetSong || targetSong._baseTimingReady) return;
     targetSong._baseBpm = (targetSong.score && Number(targetSong.score.bpm)) || (targetSong.spb ? 60 / targetSong.spb : 76);
@@ -1395,6 +1634,7 @@
     if (!song || !ready || !player || !transport) return;
     var res = applySongTempo(nextBpm);
     if (!res.changed) return;
+    saveHymnBpm(book, hymnNo, currentBpm, baseBpm);
     commitTempoChange(res);
   }
 
@@ -1680,6 +1920,7 @@
         unlock();
       }
     } else if (d.command === 'set-role') {
+      var prevRole = syncRole;
       syncRole = d.syncRole || 'off';
       if (syncRole !== 'host') {
         clearPlayBarrier();
@@ -1690,7 +1931,25 @@
       } else {
         applyClientMute(clientMuted);
       }
+      if (ready && song && player && transport && prevRole === 'client' && syncRole !== 'client') {
+        var ownBpm = loadSavedHymnBpm(book, hymnNo) || baseBpm;
+        if (ownBpm > 0) {
+          var ownRes = applySongTempo(ownBpm);
+          if (ownRes.changed) {
+            player.seek(ownRes.newTime);
+          }
+        }
+      }
+      if (ready && song && transport && syncRole === 'host' && prevRole !== 'host') {
+        setTimeout(function () {
+          if (syncRole === 'host' && ready && song && transport) {
+            emitHostSync('sync', !!transport.playing, transport.time());
+          }
+        }, 50);
+      }
       showHostClientBanner();
+    } else if (d.command === 'set-jp-lyric') {
+      applyJpLyricState(!!d.show, false);
     } else if (d.command === 'client-status') {
       clientSyncStatus = {
         total: Number(d.total) || 0,
@@ -1871,6 +2130,13 @@
 
     ready = true;
     applyClientMute(clientMuted);
+    if (syncRole !== 'client') {
+      var savedBpm = loadSavedHymnBpm(book, hymnNo);
+      if (savedBpm > 0) {
+        applySongTempo(savedBpm);
+      }
+    }
+    updateTempoUI();
     $('#play').disabled = false;
     document.body.classList.remove('show-foot');
     render(0);
@@ -1882,7 +2148,13 @@
         : '\u92fc\u7434\u53d6\u6a23 ' + piano.loaded + ' \u500b\u30fb' + audioStateText();
       if (window.parent && window.parent !== window) {
         try {
-          window.parent.postMessage({ type: 'hymn-karaoke-ready', book: Number(book), hymn: Number(hymnNo) }, '*');
+          window.parent.postMessage({
+            type: 'hymn-karaoke-ready',
+            book: Number(book),
+            hymn: Number(hymnNo),
+            bpm: currentBpm,
+            transpose: currentTranspose
+          }, '*');
         } catch (e) {}
       }
       if (pendingRemoteSync) {
@@ -2240,6 +2512,14 @@
   if (metaKeyBtn) metaKeyBtn.addEventListener('click', function () {
     changeTranspose(0);
   });
+
+  var jpLyricBtn = $('#jpLyricBtn');
+  if (jpLyricBtn) {
+    updateJpLyricBtnUI();
+    jpLyricBtn.addEventListener('click', function () {
+      applyJpLyricState(!jpLyricOn, true);
+    });
+  }
 
   $('#sizeBtn').addEventListener('click', cycleSize);
 

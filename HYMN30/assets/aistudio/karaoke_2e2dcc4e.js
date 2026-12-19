@@ -406,10 +406,12 @@
     });
 
     var verses = [];
+    var chorusNoSec = 0;
     score.sections.forEach(function (s, si) {
       var isChorus = s.type === 'chorus';
-      var text = isChorus ? (score.chorus || '') : (score.verses[s.verse] || '');
-      var rawLines = isChorus ? (score.display_chorus && score.display_chorus.length ? score.display_chorus : [text])
+      var cIdx = isChorus ? chorusNoSec++ : -1;
+      var text = isChorus ? ((score.choruses && score.choruses[cIdx]) || (score.chorus || '')) : (score.verses[s.verse] || '');
+      var rawLines = isChorus ? ((score.display_choruses && score.display_choruses[cIdx]) || (score.display_chorus && score.display_chorus.length ? score.display_chorus : [text]))
         : ((score.display && score.display[s.verse]) || [text]);
       /* 字元編號必須整節連號（與旋律的 lyric 欄位同一套編號） */
       var n = 0;
@@ -966,6 +968,7 @@
     var verseStarts = [];
     var chorusStarts = [];
     var verseNo = 0;
+    var chorusNo = 0;
     var lastVerseSlot = -1;
     var beat = introDur + introGap;
 
@@ -1011,10 +1014,12 @@
         });
       }
 
-      var text = isChorus ? (score.chorus || '') : (score.verses[verseNo] || '');
+      var chorusText = isChorus && score.choruses && score.choruses[chorusNo] ? score.choruses[chorusNo] : (score.chorus || '');
+      var chorusLines = isChorus && score.display_choruses && score.display_choruses[chorusNo] ? score.display_choruses[chorusNo]
+        : (score.display_chorus && score.display_chorus.length ? score.display_chorus : null);
+      var text = isChorus ? chorusText : (score.verses[verseNo] || '');
       var rawLines = isChorus
-        ? ((score.display_chorus && score.display_chorus.length)
-            ? score.display_chorus : splitLines(text))
+        ? (chorusLines || splitLines(text))
         : ((score.display && score.display[verseNo]) || splitLines(text));
       var ll = lyricLines(text, rawLines);
       fillChars(ll, text, melodyNotes,
@@ -1037,6 +1042,7 @@
         verseNo++;
       } else {
         chorusStarts.push(base);
+        chorusNo++;
       }
       beat += isChorus ? cMap.total : vMap.total;
 

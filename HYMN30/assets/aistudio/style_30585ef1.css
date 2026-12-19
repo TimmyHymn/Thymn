@@ -251,6 +251,31 @@ body.bpm-font #subtitle { font-family: 'BpmFont', "Microsoft JhengHei", sans-ser
 .jianpu-strip .cur { color: var(--amber); font-weight: 700; opacity: 1; text-shadow: 0 0 12px rgba(255, 212, 121, 0.55); }
 .jianpu-strip .dn.sl { color: #e11d48; }
 .jianpu-strip .dn.sl.cur, .jianpu-strip .dn.cur { color: var(--amber); }
+.jianpu-strip .ly {
+  display: none;
+  position: absolute;
+  top: 1.66em;
+  z-index: 1;
+  -webkit-transform: translateX(-50%);
+  transform: translateX(-50%);
+  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  font-size: 1em;
+  line-height: 1.08;
+  color: #eef2ff;
+  white-space: nowrap;
+  pointer-events: none;
+}
+body.jp-lyric-on .jianpu-strip {
+  height: 2.72em;
+}
+body.jp-lyric-on .jianpu-strip .ly {
+  display: block;
+}
+.jianpu-strip .ly.cur {
+  color: var(--amber);
+  font-weight: 700;
+  text-shadow: 0 0 12px rgba(255, 212, 121, 0.55);
+}
 
 /* --------------------------------------------------------------- verses -- */
 .verses {
@@ -497,6 +522,8 @@ body.bpm-font #subtitle { font-family: 'BpmFont', "Microsoft JhengHei", sans-ser
   padding: 0 calc(12px * var(--vscale));
   border-radius: 999px;
   font-size: calc(0.8rem * var(--vscale));
+  white-space: nowrap;
+  flex: none;
 }
 .melody span { width: 7px; height: 7px; border-radius: 50%; background: #4e5770; }
 .melody.on {
@@ -598,8 +625,14 @@ html[data-device="phone"][data-orient="landscape"] .stage-top { min-height: 18px
 html[data-device="phone"][data-orient="landscape"] .chord { font-size: calc(1rem * var(--vscale)); }
 html[data-device="phone"][data-orient="landscape"] .jianpu-strip {
   margin-top: 2px;
-  height: 2.04em;
+  height: 2.08em;
   font-size: clamp(20px, calc(1.52rem * var(--vscale)), 25px);
+}
+html[data-device="phone"][data-orient="landscape"] body.jp-lyric-on .jianpu-strip {
+  height: 2.66em;
+}
+html[data-device="phone"][data-orient="landscape"] .jianpu-strip .ly {
+  top: 1.62em;
 }
 html[data-device="phone"][data-orient="landscape"] .chip { height: 26px; min-width: 30px; padding: 0 8px; }
 html[data-device="phone"][data-orient="landscape"] .home-btn { width: 32px; height: 32px; border-radius: 10px; }
