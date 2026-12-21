@@ -598,6 +598,7 @@
   function jpBuildSegment(notes, chords, u, sc, baseBeat, secEndBeat, isLastVocal, layout, noteOffset, segId, opts) {
     opts = opts || {};
     var exactBpb = opts.exactBpb || 0;
+    var barBase = opts.barBase || 0;
     var nbars = opts.nbars || 0;
     var fontPx = layout.fontPx;
     var density = layout.density;
@@ -659,8 +660,8 @@
     }
     function noteAbsBeat(n) {
       if (exactBpb) {
-        var b0 = (n.bar == null ? 0 : n.bar);
-        return b0 * exactBpb + ((n.beat || 1) - 1);
+        var b0 = (n.bar == null ? barBase : n.bar);
+        return (b0 - barBase) * exactBpb + ((n.beat || 1) - 1);
       }
       var b = (n.bar == null ? 1 : n.bar);
       var orig = barOrigin[b] != null ? barOrigin[b] : 1;
@@ -736,12 +737,26 @@
     var slurNotes = {};
     (function markSlurs() {
       var i = 0;
+      if (sorted.length && !sorted[0].rest && sorted[0].slur === 1) {
+        slurNotes[0] = true;
+        var j0 = 0;
+        while (j0 + 1 < sorted.length && isCont(sorted[j0 + 1], sorted[j0])) {
+          j0++;
+          slurNotes[j0] = true;
+        }
+        i = j0 + 1;
+      }
       while (i < sorted.length) {
         if (sorted[i].rest || isCont(sorted[i], sorted[i - 1])) { i++; continue; }
         var j = i;
         while (j + 1 < sorted.length && isCont(sorted[j + 1], sorted[j])) j++;
         if (j > i) { for (var k3 = i; k3 <= j; k3++) slurNotes[k3] = true; }
         i = j + 1;
+      }
+      if (opts && opts.tieToNext) {
+        for (var t = sorted.length - 1; t >= 0; t--) {
+          if (!sorted[t].rest) { slurNotes[t] = true; break; }
+        }
       }
     })();
 
@@ -812,8 +827,8 @@
     var effBars = [];
     var effBarMap = {};
     displayBars.forEach(function (b, bi) {
-      var barStartB = exactBpb ? (b * exactBpb) : (baseBeat + (barCum[b] || 0) - (barCum[firstBar] || 0));
-      var barEndB = exactBpb ? ((b + 1) * exactBpb) : (barStartB + (barDur[b] || 0));
+      var barStartB = exactBpb ? ((b - barBase) * exactBpb) : (baseBeat + (barCum[b] || 0) - (barCum[firstBar] || 0));
+      var barEndB = exactBpb ? ((b + 1 - barBase) * exactBpb) : (barStartB + (barDur[b] || 0));
       var mergedParent = splitWithPrev[b];
       if (mergedParent != null && effBarMap[mergedParent]) {
         effBarMap[mergedParent].barEndBeat = barEndB;
@@ -1067,10 +1082,10 @@
 
     var segLastBar = displayBars[displayBars.length - 1];
     var endBarBeat = exactBpb
-      ? (secEndBeat != null ? secEndBeat : ((segLastBar + 1) * exactBpb))
+      ? (secEndBeat != null ? secEndBeat : ((segLastBar + 1 - barBase) * exactBpb))
       : (baseBeat + (barCum[segLastBar] || 0) + (barDur[segLastBar] || 0) - (barCum[firstBar] || 0));
     var lastBarDur = exactBpb
-      ? (endBarBeat - (segLastBar * exactBpb))
+      ? (endBarBeat - ((segLastBar - barBase) * exactBpb))
       : ((barDur[segLastBar] || 0) + (splitWithPrev[segLastBar] != null ? (barDur[splitWithPrev[segLastBar]] || 0) : 0));
     var isLastBarComplete = lastBarDur >= segFullBar - 0.05;
     if (isLastVocal) {
@@ -1109,6 +1124,14 @@
         if (!bySec[si]) bySec[si] = [];
         bySec[si].push(n);
       });
+      var minBarSec = null;
+      (sc.melody || []).forEach(function (n) {
+        if (n.bar != null && (minBarSec === null || n.bar < minBarSec)) minBarSec = n.bar;
+      });
+      (sc.chords || []).forEach(function (c) {
+        if (c.bar != null && (minBarSec === null || c.bar < minBarSec)) minBarSec = c.bar;
+      });
+      var secBarBase = (minBarSec === 0) ? 0 : 1;
       sections.forEach(function (s, si) {
         if (s.type !== 'verse' && s.type !== 'chorus') return;
         var list = bySec[si];
@@ -1118,7 +1141,7 @@
           chords: sc.chords || [],
           start: (s.start - 1) * bpb,
           end: (s.end - 1) * bpb,
-          opts: { exactBpb: bpb, isSectionsFmt: true, secVi: s.vi != null ? s.vi : si }
+          opts: { exactBpb: bpb, barBase: secBarBase, isSectionsFmt: true, secVi: s.vi != null ? s.vi : si }
         });
       });
     } else {
@@ -1162,6 +1185,19 @@
         if (gapBeats > 0.05) {
           var gapUnits = gapBeats / Math.max(u, 0.25);
           cursorX += Math.max(fontPx * 1.5, Math.min(fontPx * 2.8, gapUnits * 0.55 * fontPx * density));
+        }
+      }
+      var nextSp = si + 1 < specs.length ? specs[si + 1] : null;
+      if (nextSp && nextSp.list && nextSp.list.length) {
+        var nextFirst = null;
+        for (var ni = 0; ni < nextSp.list.length; ni++) {
+          var cand = nextSp.list[ni];
+          if (!nextFirst || (cand.bar || 0) < (nextFirst.bar || 0) || ((cand.bar || 0) === (nextFirst.bar || 0) && (cand.beat || 1) < (nextFirst.beat || 1))) {
+            nextFirst = cand;
+          }
+        }
+        if (nextFirst && !nextFirst.rest && nextFirst.slur === 1) {
+          sp.opts.tieToNext = true;
         }
       }
       var seg = jpBuildSegment(

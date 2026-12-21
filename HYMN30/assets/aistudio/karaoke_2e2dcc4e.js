@@ -297,6 +297,37 @@
     return merged;
   }
 
+  function ensureMobileDisplayLines(rawLines, text) {
+    var list = (Array.isArray(rawLines) && rawLines.length) ? rawLines : (text ? [text] : []);
+    var out = [];
+    var countHan = function (s) {
+      var m = String(s || '').match(/[\u3400-\u9fff]/g);
+      return m ? m.length : 0;
+    };
+    for (var i = 0; i < list.length; i++) {
+      var line = String(list[i] || '').trim().replace(/;/g, '；').replace(/,(?=[\u3400-\u9fff])/g, '，');
+      if (!line) continue;
+      if (countHan(line) <= 16) {
+        out.push(line);
+        continue;
+      }
+      var clauses = (line.match(/[^，。；：！？]*[，。；：！？]+|[^，。；：！？]+/g) || []).map(function (c) { return c.trim(); }).filter(Boolean);
+      if (clauses.length > 1) {
+        var cur = '';
+        for (var j = 0; j < clauses.length; j++) {
+          var cl = clauses[j];
+          if (!cur) cur = cl;
+          else if (countHan(cur + cl) <= 12) cur += cl;
+          else { out.push(cur); cur = cl; }
+        }
+        if (cur) out.push(cur);
+      } else {
+        out.push(line);
+      }
+    }
+    return out.length ? out : list;
+  }
+
   function lowerBound(events, t) {
     var lo = 0, hi = events.length;
     while (lo < hi) {
@@ -323,7 +354,15 @@
     var events = [];
     var chordTimeline = [];
 
-    function beatOf(bar, beat) { return (bar * bpb + (beat - 1)); }
+    var minBar = null;
+    (score.melody || []).forEach(function (n) {
+      if (n.bar != null && (minBar === null || n.bar < minBar)) minBar = n.bar;
+    });
+    (score.chords || []).forEach(function (c) {
+      if (c.bar != null && (minBar === null || c.bar < minBar)) minBar = c.bar;
+    });
+    var barBase = (minBar === 0) ? 0 : 1;
+    function beatOf(bar, beat) { return ((bar - barBase) * bpb + (beat - 1)); }
 
     var melSeq = [];
     score.melody.forEach(function (n) {
@@ -411,8 +450,9 @@
       var isChorus = s.type === 'chorus';
       var cIdx = isChorus ? chorusNoSec++ : -1;
       var text = isChorus ? ((score.choruses && score.choruses[cIdx]) || (score.chorus || '')) : (score.verses[s.verse] || '');
-      var rawLines = isChorus ? ((score.display_choruses && score.display_choruses[cIdx]) || (score.display_chorus && score.display_chorus.length ? score.display_chorus : [text]))
-        : ((score.display && score.display[s.verse]) || [text]);
+      var rawLines = isChorus ? ((score.display_choruses && score.display_choruses[cIdx]) || (score.display_chorus && score.display_chorus.length ? score.display_chorus : splitLines(text)))
+        : ((score.display && score.display[s.verse]) || splitLines(text));
+      rawLines = ensureMobileDisplayLines(rawLines, text);
       /* 字元編號必須整節連號（與旋律的 lyric 欄位同一套編號） */
       var n = 0;
       var lines = rawLines.map(function (line) {
@@ -420,10 +460,11 @@
           return { ch: ch, idx: isHan(ch) ? n++ : -1 };
         });
       });
+      var secStartBeat = (s.start - 1) * bpb;
       var chars = [];
       score.melody.forEach(function (n) {
         if (n.sec !== si || n.lyric == null || n.lyric < 0) return;
-        var b = beatOf(n.bar, n.beat);
+        var b = beatOf(n.bar, n.beat) - secStartBeat;
         var e = b + n.beats;
         if (!chars[n.lyric]) chars[n.lyric] = { start: b, end: e };
         else {
@@ -433,8 +474,8 @@
       });
       verses.push({
         index: isChorus ? -1 : s.verse,
-        start: (s.start - 1) * bpb, end: (s.end - 1) * bpb,
-        text: text, lines: lines, chars: chars
+        start: secStartBeat, end: (s.end - 1) * bpb,
+        text: text, lines: lines, chars: chars, display: rawLines
       });
     });
 
@@ -1021,6 +1062,7 @@
       var rawLines = isChorus
         ? (chorusLines || splitLines(text))
         : ((score.display && score.display[verseNo]) || splitLines(text));
+      rawLines = ensureMobileDisplayLines(rawLines, text);
       var ll = lyricLines(text, rawLines);
       fillChars(ll, text, melodyNotes,
         !isChorus && score.align ? score.align['v' + (verseNo + 1)] : null,
@@ -1742,12 +1784,27 @@
 
   /* ------------------------------------------------------------ subtitles -- */
 
+  function getVerseSlot(song, sec) {
+    if (!song || !sec || (sec.type !== 'verse' && sec.type !== 'chorus')) return -1;
+    if (sec.vi != null) return sec.vi;
+    if (song.score && song.score.sections && song.score.form) {
+      var si = findSectionIndex(song, sec);
+      if (si >= 0) return si;
+    }
+    return sec.verse != null ? sec.verse : -1;
+  }
+
+  function getVerseData(song, sec) {
+    var slot = getVerseSlot(song, sec);
+    return (slot >= 0 && song && song.verses) ? (song.verses[slot] || null) : null;
+  }
+
   function activeInfo(song, sec, beat) {
     if (!sec) return null;
     if (sec.type !== 'verse' && sec.type !== 'chorus') return null;
-    var vd = sec.vi != null ? song.verses[sec.vi] : song.verses[sec.verse];
+    var vd = getVerseData(song, sec);
     if (!vd) return null;
-    var rel = beat - sec.start;
+    var rel = beat - vd.start;
     var idx = 0;
     for (var i = 0; i < vd.chars.length; i++) {
       var c = vd.chars[i];
@@ -1819,7 +1876,7 @@
     for (var i = startSecIdx; i < secs.length && used < limit; i++) {
       var s = secs[i];
       if (!s || (s.type !== 'verse' && s.type !== 'chorus')) continue;
-      var vd = s.vi != null ? song.verses[s.vi] : song.verses[s.verse];
+      var vd = getVerseData(song, s);
       if (!vd || !vd.lines || !vd.lines.length) continue;
       if (used > 0) {
         if (limit - used < 2) break;
@@ -1887,9 +1944,7 @@
     var label, prev = null, cur = null, next = null, key;
     var sec = state.sec;
     var secIdx = findSectionIndex(song, sec);
-    var vd = (sec.type === 'verse' || sec.type === 'chorus')
-      ? (sec.vi != null ? song.verses[sec.vi] : song.verses[sec.verse])
-      : null;
+    var vd = getVerseData(song, sec);
 
     /* 確保 vd 有 display 欄位（經典格式可能缺） */
     if (vd && !vd.display && vd.text) {
@@ -1899,7 +1954,7 @@
     var counts = this.fitCounts();
 
     if ((sec.type === 'verse' || sec.type === 'chorus') && vd) {
-      var li = lineIndexFor(vd, state.info.idx);
+      var li = lineIndexFor(vd, state.info ? state.info.idx : 0);
       label = sectionLabel(sec);
       /* 多行視窗：目前行＋後續行數（含下一段預告）依底欄高度自動調整 */
       var totalLines = vd.lines.length;
@@ -1910,7 +1965,7 @@
       if (next.length < counts.next && secIdx >= 0) {
         collectUpcomingLines(song, secIdx + 1, counts.next, next);
       }
-      key = 's' + (sec.vi != null ? sec.vi : sec.verse) + '-' + li + '-n' + counts.next;
+      key = 's' + getVerseSlot(song, sec) + '-' + li + '-n' + counts.next;
     } else {
       var type = sec.type;
       label = type === 'intro' ? '\u524d\u594f' : type === 'interlude' ? '\u9593\u594f' : '\u5c3e\u594f';
@@ -1974,9 +2029,13 @@
     var nextCount = this.fitCounts().next;
     var key;
     if (sec.type === 'verse' || sec.type === 'chorus') {
-      var vd = sec.vi != null ? this.song.verses[sec.vi] : this.song.verses[sec.verse];
-      key = 's' + (sec.vi != null ? sec.vi : sec.verse) + '-' + lineIndexFor(vd, info.idx) +
-        '-n' + nextCount;
+      var vd = getVerseData(this.song, sec);
+      if (vd) {
+        key = 's' + getVerseSlot(this.song, sec) + '-' + lineIndexFor(vd, info ? info.idx : 0) +
+          '-n' + nextCount;
+      } else {
+        key = sec.type + '-missing-n' + nextCount;
+      }
     } else {
       key = sec.type + (sec.verse != null ? sec.verse : '') +
         (sec.next != null ? '-' + sec.next : '') + '-n' + nextCount;
